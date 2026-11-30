@@ -3,6 +3,7 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 from datetime import datetime
+import requests
 
 # Konfigurasi Halaman Web
 st.set_page_config(page_title="Asisten Trading MA14 & Non-LIFO", page_icon="📈", layout="wide")
@@ -32,18 +33,45 @@ def ambil_data(kode, period):
     except Exception:
         return pd.DataFrame()
 
+import requests
+
 @st.cache_data(ttl=86400)
 def ambil_profil_perusahaan(kode):
+    nama = None
+    sektor = "Sektor Tidak Tersedia"
+    industri = ""
+    mata_uang = "IDR" if kode.endswith(".JK") else "USD"
+
+    # Lapis 1: Coba melalui Yahoo Finance Search API (Paling Andal untuk Saham .JK & Cloud Server)
+    try:
+        url = f"https://yahoo.com{kode}"
+        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+        res = requests.get(url, headers=headers, timeout=5).json()
+        if 'quotes' in res and len(res['quotes']) > 0:
+            for q in res['quotes']:
+                if q.get('symbol', '').upper() == kode.upper():
+                    nama = q.get('longname') or q.get('shortname')
+                    sektor = q.get('sector') or q.get('sectorDisp') or sektor
+                    industri = q.get('industry') or q.get('industryDisp') or industri
+                    break
+    except Exception:
+        pass
+
+    # Lapis 2: Lengkapi lewat yfinance .info jika masih ada data yang kosong
     try:
         info = yf.Ticker(kode).info
-        nama = info.get('longName') or info.get('shortName') or kode
-        sektor = info.get('sector') or "Sektor Tidak Tersedia"
-        industri = info.get('industry') or ""
-        mata_uang = info.get('currency') or ("IDR" if kode.endswith(".JK") else "USD")
-        return nama, sektor, industri, mata_uang
+        if not nama:
+            nama = info.get('longName') or info.get('shortName')
+        if sektor == "Sektor Tidak Tersedia":
+            sektor = info.get('sector') or sektor
+        if not industri:
+            industri = info.get('industry') or industri
+        mata_uang = info.get('currency') or mata_uang
     except Exception:
-        mata_uang = "IDR" if kode.endswith(".JK") else "USD"
-        return kode, "Sektor Tidak Tersedia", "", mata_uang
+        pass
+
+    return (nama or kode), sektor, industri, mata_uang
+
 
 # --- EKSEKUSI DATA UTAMA ---
 data = ambil_data(ticker, periode)
