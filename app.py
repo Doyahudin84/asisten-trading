@@ -1,6 +1,6 @@
 import hashlib
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -11,8 +11,8 @@ import streamlit.components.v1 as components
 import yfinance as yf
 
 # Konfigurasi Halaman Web
-st.set_page_config(page_title="Asisten Trading MA14 & DCA-Swing", page_icon="📈", layout="wide")
-st.title("📈 Asisten Trading Harian")
+st.set_page_config(page_title="Asisten Trading MA14 & Non-LIFO", page_icon="📈", layout="wide")
+st.title("📈 Asisten Trading Harian: Strategi MA14 & Target +5%")
 st.caption("Dashboard pengambilan keputusan Beli (Akumulasi) dan Jual (Non-LIFO) dengan auto-refresh live, alarm suara target jual, & fraksi 7 desimal.")
 
 
@@ -203,8 +203,14 @@ def tampilkan_dashboard_live():
     persen_terakhir = float(data['Persen_vs_MA14'].iloc[-1])
 
     if is_live:
-        tgl_tampil = waktu_live_wib.strftime('%d %B %Y %H:%M WIB')
-        label_harga = "Harga Update (Live)"
+        waktu_bursa = waktu_live_wib.astimezone(pytz.timezone(ambil_zona_bursa(ticker)))
+        tgl_tampil = (
+            f"{waktu_bursa.strftime('%d %B %Y %H:%M %Z')} waktu bursa = "
+            f"{waktu_live_wib.strftime('%d %B %H:%M')} WIB"
+        )
+        # Data lebih tua dari 20 menit: bursa tutup, libur, istirahat, atau data tertunda
+        umur_menit = (datetime.now(timezone.utc) - waktu_live_wib).total_seconds() / 60
+        label_harga = "Harga Update (Live)" if umur_menit <= 20 else "Harga Terakhir (Bursa Tidak Update)"
     else:
         tgl_tampil = data.index[-1].strftime('%d %B %Y')
         label_harga = "Harga Terakhir (Close)"
