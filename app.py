@@ -12,7 +12,7 @@ import yfinance as yf
 
 # Konfigurasi Halaman Web
 st.set_page_config(page_title="Asisten Trading MA14 & DCA-Swing", page_icon="📈", layout="wide")
-st.title("📈 Asisten Trading Harian: Strategi MA14")
+st.title("📈 Asisten Trading Harian")
 st.caption("Dashboard pengambilan keputusan Beli (Akumulasi) dan Jual (Non-LIFO) dengan auto-refresh live, alarm suara target jual, & fraksi 7 desimal.")
 
 
