@@ -133,7 +133,6 @@ try:
     ].copy()
 
     if not df_porto_emiten_ini.empty:
-        # Hitung Target Jual, Modal, Nilai Sekarang, Profit Nominal, dan Profit Persen
         df_porto_emiten_ini['Target_Jual'] = df_porto_emiten_ini['Harga_Beli'] * (1 + target_jual / 100)
         df_porto_emiten_ini['Total_Modal'] = df_porto_emiten_ini['Harga_Beli'] * df_porto_emiten_ini['Jumlah_Unit']
         df_porto_emiten_ini['Profit_Nominal'] = (harga_terakhir - df_porto_emiten_ini['Harga_Beli']) * df_porto_emiten_ini['Jumlah_Unit']
@@ -193,3 +192,4 @@ try:
 
     st.divider()
 
+    # --- GRAFIK HARGA VS MA14 ---
