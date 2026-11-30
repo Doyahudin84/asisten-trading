@@ -193,3 +193,7 @@ try:
     st.divider()
 
     # --- GRAFIK HARGA VS MA14 ---
+st.subheader(f"📊 Grafik Pergerakan Harga {nama_perusahaan} ({ticker}) vs MA14")
+st.line_chart(data[['Close', 'MA14']].dropna())
+except Exception as e:
+st.error(f"Terjadi kesalahan teknis: {e}")
