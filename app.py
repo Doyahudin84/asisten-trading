@@ -1,17 +1,20 @@
+import hashlib
+import time
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+import pytz
+import requests
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
-import pandas as pd
-import numpy as np
-from datetime import datetime
-import pytz
-import requests
-import time
 
 # Konfigurasi Halaman Web
 st.set_page_config(page_title="Asisten Trading MA14 & Non-LIFO", page_icon="📈", layout="wide")
 st.title("📈 Asisten Trading Harian: Strategi MA14 & Target +5%")
 st.caption("Dashboard pengambilan keputusan Beli (Akumulasi) dan Jual (Non-LIFO) dengan auto-refresh live, alarm suara target jual, & fraksi 7 desimal.")
+
 
 # --- FUNGSI PEMUTAR SUARA NOTIFIKASI (WEB AUDIO API) ---
 def bunyikan_alarm_cuan():
@@ -22,20 +25,20 @@ def bunyikan_alarm_cuan():
         try {{
             const AudioContext = window.AudioContext || window.webkitAudioContext;
             const ctx = new AudioContext();
-            
+
             function mainkanNada(frekuensi, waktuMulai, durasi) {{
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
                 osc.type = 'sine';
                 osc.frequency.setValueAtTime(frekuensi, ctx.currentTime + waktuMulai);
-                
+
                 gain.gain.setValueAtTime(0.01, ctx.currentTime + waktuMulai);
                 gain.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + waktuMulai + 0.05);
                 gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + waktuMulai + durasi);
-                
+
                 osc.connect(gain);
                 gain.connect(ctx.destination);
-                
+
                 osc.start(ctx.currentTime + waktuMulai);
                 osc.stop(ctx.currentTime + waktuMulai + durasi);
             }}
@@ -50,6 +53,7 @@ def bunyikan_alarm_cuan():
     </script>
     """
     components.html(html_audio, height=0, width=0)
+
 
 # --- PANEL PENGATURAN DI SIDEBAR KIRI ---
 st.sidebar.header("⚙️ Pengaturan Strategi")
@@ -71,6 +75,15 @@ batas_beli_1x = st.sidebar.number_input("Batas Bawah BELI 1x (%)", value=-2.0, s
 batas_beli_2x = st.sidebar.number_input("Batas Bawah BELI 2x (%)", value=-6.0, step=0.5)
 target_jual = st.sidebar.number_input("Target Profit Jual (%)", value=5.0, step=0.5)
 
+if not ticker:
+    st.warning("Isi kode saham di sidebar terlebih dahulu.")
+    st.stop()
+
+if not (batas_hold > batas_beli_1x > batas_beli_2x):
+    st.error("Urutan ambang batas harus: HOLD > BELI 1x > BELI 2x.")
+    st.stop()
+
+
 # --- FUNGSI AMBIL DATA ---
 @st.cache_data(ttl=300)
 def ambil_data(kode, period):
@@ -78,27 +91,43 @@ def ambil_data(kode, period):
         df = yf.download(kode, period=period, interval="1d", auto_adjust=True, progress=False)
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
-        return df
+        return df.dropna(subset=['Close'])
     except Exception:
         return pd.DataFrame()
 
+
+@st.cache_data(ttl=86400)
+def ambil_zona_bursa(kode):
+    try:
+        zona = yf.Ticker(kode).fast_info['timezone']
+        if zona:
+            return zona
+    except Exception:
+        pass
+    return "Asia/Jakarta" if kode.endswith(".JK") else "America/New_York"
+
+
 @st.cache_data(ttl=55)
 def ambil_harga_live(kode, fallback_close):
+    """Hasil: (harga, waktu_wib, tanggal_bursa, is_live)."""
     try:
-        df_live = yf.download(kode, period="1d", interval="1m", progress=False)
+        df_live = yf.download(kode, period="1d", interval="1m", auto_adjust=True, progress=False)
         if isinstance(df_live.columns, pd.MultiIndex):
             df_live.columns = df_live.columns.get_level_values(0)
+        df_live = df_live.dropna(subset=['Close'])
         if not df_live.empty:
             harga_now = float(df_live['Close'].iloc[-1])
-            wib = pytz.timezone('Asia/Jakarta')
             waktu_idx = df_live.index[-1]
             if waktu_idx.tzinfo is None:
                 waktu_idx = pytz.utc.localize(waktu_idx)
-            waktu_wib = waktu_idx.astimezone(wib)
-            return harga_now, waktu_wib, True
+            waktu_wib = waktu_idx.astimezone(pytz.timezone('Asia/Jakarta'))
+            # Tanggal sesi mengikuti zona waktu bursa, bukan WIB
+            tanggal_bursa = waktu_idx.astimezone(pytz.timezone(ambil_zona_bursa(kode))).date()
+            return harga_now, waktu_wib, tanggal_bursa, True
     except Exception:
         pass
-    return fallback_close, None, False
+    return fallback_close, None, None, False
+
 
 @st.cache_data(ttl=86400)
 def ambil_profil_perusahaan(kode):
@@ -108,16 +137,15 @@ def ambil_profil_perusahaan(kode):
     mata_uang = "IDR" if kode.endswith(".JK") else "USD"
 
     try:
-        url = f"https://yahoo.com{kode}"
+        url = "https://query2.finance.yahoo.com/v1/finance/search"
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-        res = requests.get(url, headers=headers, timeout=5).json()
-        if 'quotes' in res and len(res['quotes']) > 0:
-            for q in res['quotes']:
-                if q.get('symbol', '').upper() == kode.upper():
-                    nama = q.get('longname') or q.get('shortname')
-                    sektor = q.get('sector') or q.get('sectorDisp') or sektor
-                    industri = q.get('industry') or q.get('industryDisp') or industri
-                    break
+        res = requests.get(url, params={'q': kode}, headers=headers, timeout=5).json()
+        for q in res.get('quotes', []):
+            if q.get('symbol', '').upper() == kode:
+                nama = q.get('longname') or q.get('shortname')
+                sektor = q.get('sector') or q.get('sectorDisp') or sektor
+                industri = q.get('industry') or q.get('industryDisp') or industri
+                break
     except Exception:
         pass
 
@@ -135,10 +163,12 @@ def ambil_profil_perusahaan(kode):
 
     return (nama or kode), sektor, industri, mata_uang
 
+
 # Inisialisasi Session State Portofolio
 kolom_porto = ['Ticker', 'Tanggal_Beli', 'Harga_Beli', 'Jumlah_Unit']
 if 'portofolio_aktif' not in st.session_state:
     st.session_state.portofolio_aktif = pd.DataFrame(columns=kolom_porto)
+
 
 # --- BAGIAN UTAMA DENGAN AUTO-REFRESH ---
 @st.fragment(run_every=interval_refresh)
@@ -153,16 +183,16 @@ def tampilkan_dashboard_live():
     simbol_uang = "Rp " if mata_uang == "IDR" else f"{mata_uang} "
 
     close_historis = float(data['Close'].iloc[-1])
-    harga_terakhir, waktu_live_wib, is_live = ambil_harga_live(ticker, close_historis)
+    harga_terakhir, waktu_live_wib, tanggal_bursa, is_live = ambil_harga_live(ticker, close_historis)
 
-    # Sinkronisasi baris hari ini agar MA14 menghitung 13 hari sebelumnya + harga update hari ini
-    if is_live and waktu_live_wib is not None:
-        tgl_live_str = waktu_live_wib.strftime('%Y-%m-%d')
-        tgl_terakhir_df = data.index[-1].strftime('%Y-%m-%d')
-        if tgl_live_str == tgl_terakhir_df:
+    # Sinkronisasi baris sesi berjalan agar MA14 = 13 hari sebelumnya + harga terkini
+    if is_live:
+        tgl_live = pd.Timestamp(tanggal_bursa)
+        tgl_terakhir = pd.Timestamp(data.index[-1].date())
+        if tgl_live == tgl_terakhir:
             data.iloc[-1, data.columns.get_loc('Close')] = harga_terakhir
-        else:
-            baris_hari_ini = pd.DataFrame({'Close': [harga_terakhir]}, index=[pd.to_datetime(tgl_live_str)])
+        elif tgl_live > tgl_terakhir:
+            baris_hari_ini = pd.DataFrame({'Close': [harga_terakhir]}, index=[tgl_live])
             data = pd.concat([data, baris_hari_ini])
 
     # Hitung ulang MA14 & Persentase
@@ -172,7 +202,7 @@ def tampilkan_dashboard_live():
     ma14_terakhir = float(data['MA14'].iloc[-1])
     persen_terakhir = float(data['Persen_vs_MA14'].iloc[-1])
 
-    if is_live and waktu_live_wib is not None:
+    if is_live:
         tgl_tampil = waktu_live_wib.strftime('%d %B %Y %H:%M WIB')
         label_harga = "Harga Update (Live)"
     else:
@@ -194,10 +224,10 @@ def tampilkan_dashboard_live():
     target_harga_baru = harga_terakhir * (1 + target_jual / 100)
 
     if persen_terakhir > batas_hold:
-        st.warning(f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli)** — Harga di atas +{batas_hold}% dari MA14. Tunggu koreksi.")
-    elif batas_beli_1x <= persen_terakhir <= batas_hold:
-        st.info(f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Zona normal ({batas_beli_1x}% s/d +{batas_hold}%). Target jual: **{simbol_uang}{target_harga_baru:,.2f}** (+{target_jual}%).")
-    elif batas_beli_2x < persen_terakhir < batas_beli_1x:
+        st.warning(f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli)** — Harga di atas {batas_hold:+}% dari MA14. Tunggu koreksi.")
+    elif persen_terakhir >= batas_beli_1x:
+        st.info(f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Zona normal ({batas_beli_1x:+}% s/d {batas_hold:+}%). Target jual: **{simbol_uang}{target_harga_baru:,.2f}** (+{target_jual}%).")
+    elif persen_terakhir > batas_beli_2x:
         st.success(f"🔥 **KEPUTUSAN BELI: BELI 2x (1 Hold + 1 Unit Trading)** — Diskon sedang. Target jual unit trading: **{simbol_uang}{target_harga_baru:,.2f}**.")
     else:
         st.success(f"💎 **KEPUTUSAN BELI: BELI 3x (2 Hold + 1 Unit Trading)** — Diskon dalam (<= {batas_beli_2x}%). Target jual unit trading: **{simbol_uang}{target_harga_baru:,.2f}**.")
@@ -207,93 +237,122 @@ def tampilkan_dashboard_live():
     # --- MONITOR PROFIT PORTOFOLIO REAL-TIME ---
     st.subheader(f"💼 Monitor Unit Trading {nama_perusahaan} ({ticker})")
 
-    df_porto_emiten_ini = st.session_state.portofolio_aktif[
+    df_porto = st.session_state.portofolio_aktif[
         st.session_state.portofolio_aktif['Ticker'] == ticker
     ].copy()
 
-    if not df_porto_emiten_ini.empty:
-        df_porto_emiten_ini['Target_Jual'] = df_porto_emiten_ini['Harga_Beli'] * (1 + target_jual / 100)
-        df_porto_emiten_ini['Total_Modal'] = df_porto_emiten_ini['Harga_Beli'] * df_porto_emiten_ini['Jumlah_Unit']
-        df_porto_emiten_ini['Profit_Nominal'] = (harga_terakhir - df_porto_emiten_ini['Harga_Beli']) * df_porto_emiten_ini['Jumlah_Unit']
-        df_porto_emiten_ini['Profit_Saat_Ini (%)'] = ((harga_terakhir - df_porto_emiten_ini['Harga_Beli']) / df_porto_emiten_ini['Harga_Beli']) * 100
-        df_porto_emiten_ini['Status_Aksi'] = np.where(
-        df_porto_emiten_ini['Profit_Saat_Ini (%)'] >= target_jual,
-"🚨 SIAP JUAL SEKARANG!",
-"⏳ Tahan (Belum Capai Target)"
-)
-unit_siap_jual = df_porto_emiten_ini[df_porto_emiten_ini['Profit_Saat_Ini (%)'] >= target_jual]
-if not unit_siap_jual.empty:
-total_unit_jual = unit_siap_jual['Jumlah_Unit'].sum()
-total_cuan_jual = unit_siap_jual['Profit_Nominal'].sum()
-st.success(
-f"🎯 ADA {len(unit_siap_jual)} TRANSAKSI YANG BOLEH DIJUAL SEKARANG! "
-f"Total {total_unit_jual:.7f} unit dengan estimasi profit {simbol_uang}{total_cuan_jual:,.2f}."
-)
-if suara_aktif:
-bunyikan_alarm_cuan()
-else:
-st.info(f"Belum ada unit {ticker} yang mencapai target profit +{target_jual}% saat ini.")
-st.dataframe(df_porto_emiten_ini.style.format({
-'Harga_Beli': f'{simbol_uang}{{:,.2f}}',
-'Jumlah_Unit': '{:,.7f}',
-'Target_Jual': f'{simbol_uang}{{:,.2f}}',
-'Total_Modal': f'{simbol_uang}{{:,.2f}}',
-'Profit_Nominal': f'{simbol_uang}{{:,.2f}}',
-'Profit_Saat_Ini (%)': '{:+.2f}%'
-}), use_container_width=True)
-else:
-st.info(f"Belum ada catatan transaksi aktif untuk saham {ticker}.")
-st.divider()
-st.subheader(f"📊 Grafik Pergerakan Harga {nama_perusahaan} ({ticker}) vs MA14")
-st.line_chart(data[['Close', 'MA14']].dropna())
+    if not df_porto.empty:
+        df_porto['Target_Jual'] = df_porto['Harga_Beli'] * (1 + target_jual / 100)
+        df_porto['Total_Modal'] = df_porto['Harga_Beli'] * df_porto['Jumlah_Unit']
+        df_porto['Profit_Nominal'] = (harga_terakhir - df_porto['Harga_Beli']) * df_porto['Jumlah_Unit']
+        df_porto['Profit_Saat_Ini (%)'] = ((harga_terakhir - df_porto['Harga_Beli']) / df_porto['Harga_Beli']) * 100
 
-Jalankan bagian yang auto-refresh
+        # Toleransi kecil agar harga yang pas di target tidak lolos karena pembulatan
+        siap = df_porto['Profit_Saat_Ini (%)'] >= target_jual - 1e-9
+        df_porto['Status_Aksi'] = np.where(siap, "🚨 SIAP JUAL SEKARANG!", "⏳ Tahan (Belum Capai Target)")
+        unit_siap_jual = df_porto[siap]
 
+        if not unit_siap_jual.empty:
+            total_unit_jual = unit_siap_jual['Jumlah_Unit'].sum()
+            total_cuan_jual = unit_siap_jual['Profit_Nominal'].sum()
+            st.success(
+                f"🎯 ADA {len(unit_siap_jual)} TRANSAKSI YANG BOLEH DIJUAL SEKARANG! "
+                f"Total {total_unit_jual:.7f} unit dengan estimasi profit {simbol_uang}{total_cuan_jual:,.2f}."
+            )
+            if suara_aktif:
+                bunyikan_alarm_cuan()
+        else:
+            st.info(f"Belum ada unit {ticker} yang mencapai target profit +{target_jual}% saat ini.")
+
+        st.dataframe(df_porto.style.format({
+            'Harga_Beli': f'{simbol_uang}{{:,.2f}}',
+            'Jumlah_Unit': '{:,.7f}',
+            'Target_Jual': f'{simbol_uang}{{:,.2f}}',
+            'Total_Modal': f'{simbol_uang}{{:,.2f}}',
+            'Profit_Nominal': f'{simbol_uang}{{:,.2f}}',
+            'Profit_Saat_Ini (%)': '{:+.2f}%'
+        }))
+    else:
+        st.info(f"Belum ada catatan transaksi aktif untuk saham {ticker}.")
+
+    st.divider()
+    st.subheader(f"📊 Grafik Pergerakan Harga {nama_perusahaan} ({ticker}) vs MA14")
+    st.line_chart(data[['Close', 'MA14']].dropna())
+
+
+# Jalankan bagian yang auto-refresh
 tampilkan_dashboard_live()
 
---- INPUT & MANAJEMEN PORTOFOLIO ---
-
+# --- INPUT & MANAJEMEN PORTOFOLIO ---
 st.divider()
 st.subheader(f"📝 Kelola Catatan Portofolio ({ticker})")
+
 with st.expander(f"➕ Catat Pembelian Unit Baru ({ticker}) — Hingga 7 Desimal"):
-with st.form("form_tambah_beli"):
-c_tgl, c_hrg, c_jml = st.columns(3)
-in_tgl = c_tgl.date_input("Tanggal Beli", datetime.today())
-in_hrg = c_hrg.number_input("Harga Beli per Unit", min_value=0.0001, value=100.00, format="%.2f")
-in_jml = c_jml.number_input("Jumlah Unit / Fraksi (7 Desimal)", min_value=0.0000001, value=1.0000000, step=0.0001000, format="%.7f")
-if st.form_submit_button(f"Simpan ke Daftar {ticker}"):
-baris_baru = pd.DataFrame([{
-'Ticker': ticker,
-'Tanggal_Beli': str(in_tgl),
-'Harga_Beli': float(in_hrg),
-'Jumlah_Unit': float(in_jml)
-}])
-st.session_state.portofolio_aktif = pd.concat([st.session_state.portofolio_aktif, baris_baru], ignore_index=True)
-st.success(f"Unit {ticker} sebanyak {in_jml:.7f} berhasil ditambahkan!")
-st.rerun()
+    with st.form("form_tambah_beli"):
+        c_tgl, c_hrg, c_jml = st.columns(3)
+        in_tgl = c_tgl.date_input("Tanggal Beli", datetime.now(pytz.timezone('Asia/Jakarta')).date())
+        in_hrg = c_hrg.number_input("Harga Beli per Unit", min_value=0.0001, value=100.00, format="%.4f")
+        in_jml = c_jml.number_input("Jumlah Unit / Fraksi (7 Desimal)", min_value=0.0000001, value=1.0000000, step=0.0001, format="%.7f")
+
+        if st.form_submit_button(f"Simpan ke Daftar {ticker}"):
+            baris_baru = pd.DataFrame([{
+                'Ticker': ticker,
+                'Tanggal_Beli': str(in_tgl),
+                'Harga_Beli': float(in_hrg),
+                'Jumlah_Unit': float(in_jml)
+            }])
+            lama = st.session_state.portofolio_aktif
+            st.session_state.portofolio_aktif = (
+                baris_baru if lama.empty else pd.concat([lama, baris_baru], ignore_index=True)
+            )
+            st.session_state.pesan = f"Unit {ticker} sebanyak {in_jml:.7f} berhasil ditambahkan!"
+            st.rerun()
+
+if 'pesan' in st.session_state:
+    st.success(st.session_state.pop('pesan'))
+
 uploaded_csv = st.file_uploader("Muat File CSV Portofolio Anda Sebelumnya:", type=['csv'])
-if uploaded_csv is not None:
-df_upload = pd.read_csv(uploaded_csv)
-if 'Ticker' not in df_upload.columns:
-df_upload.insert(0, 'Ticker', ticker)
-st.session_state.portofolio_aktif = df_upload
+if uploaded_csv is None:
+    st.session_state.pop('csv_dimuat', None)
+else:
+    # Muat hanya sekali per file, agar tambah/hapus tidak tertimpa saat rerun
+    sidik = hashlib.md5(uploaded_csv.getvalue()).hexdigest()
+    if st.session_state.get('csv_dimuat') != sidik:
+        try:
+            uploaded_csv.seek(0)
+            df_upload = pd.read_csv(uploaded_csv)
+            if 'Ticker' not in df_upload.columns:
+                df_upload.insert(0, 'Ticker', ticker)
+            df_upload = df_upload[kolom_porto].copy()
+            df_upload['Ticker'] = df_upload['Ticker'].astype(str).str.upper().str.strip()
+            df_upload['Harga_Beli'] = pd.to_numeric(df_upload['Harga_Beli'])
+            df_upload['Jumlah_Unit'] = pd.to_numeric(df_upload['Jumlah_Unit'])
+            st.session_state.portofolio_aktif = df_upload.reset_index(drop=True)
+            st.session_state.csv_dimuat = sidik
+            st.rerun()
+        except (KeyError, ValueError) as e:
+            st.error(f"CSV tidak bisa dibaca. Kolom wajib: Tanggal_Beli, Harga_Beli, Jumlah_Unit. Detail: {e}")
+
 df_hapus_list = st.session_state.portofolio_aktif[st.session_state.portofolio_aktif['Ticker'] == ticker]
 if not df_hapus_list.empty:
-with st.expander("🗑️ Hapus / Tandai Unit Sudah Terjual"):
-opsi_hapus = [
-f"Baris {idx} | Beli {row['Tanggal_Beli']} | {row['Jumlah_Unit']:.7f} unit @{row['Harga_Beli']}"
-for idx, row in df_hapus_list.iterrows()
-]
-pilihan_hapus = st.selectbox("Pilih transaksi yang sudah Anda jual:", opsi_hapus)
-if st.button("Hapus Transaksi Terpilih"):
-idx_hapus = int(pilihan_hapus.split(" | ")[0].replace("Baris ", ""))
-st.session_state.portofolio_aktif = st.session_state.portofolio_aktif.drop(index=idx_hapus).reset_index(drop=True)
-st.rerun()
+    with st.expander("🗑️ Hapus / Tandai Unit Sudah Terjual"):
+        idx_hapus = st.selectbox(
+            "Pilih transaksi yang sudah Anda jual:",
+            df_hapus_list.index.tolist(),
+            format_func=lambda i: (
+                f"Baris {i} | Beli {df_hapus_list.at[i, 'Tanggal_Beli']} | "
+                f"{df_hapus_list.at[i, 'Jumlah_Unit']:.7f} unit @{df_hapus_list.at[i, 'Harga_Beli']}"
+            )
+        )
+        if st.button("Hapus Transaksi Terpilih"):
+            st.session_state.portofolio_aktif = st.session_state.portofolio_aktif.drop(index=idx_hapus).reset_index(drop=True)
+            st.rerun()
+
 if not st.session_state.portofolio_aktif.empty:
-csv_download = st.session_state.portofolio_aktif.to_csv(index=False).encode('utf-8')
-st.download_button(
-label="💾 Simpan / Unduh Semua Data Portofolio (CSV)",
-data=csv_download,
-file_name="portofolio_trading_semua_saham.csv",
-mime="text/csv"
-)
+    csv_download = st.session_state.portofolio_aktif.to_csv(index=False).encode('utf-8')
+    st.download_button(
+        label="💾 Simpan / Unduh Semua Data Portofolio (CSV)",
+        data=csv_download,
+        file_name="portofolio_trading_semua_saham.csv",
+        mime="text/csv"
+    )
