@@ -18,7 +18,6 @@ def bunyikan_alarm_cuan():
     timestamp_unik = int(time.time() * 1000)
     html_audio = f"""
     <script>
-    // Timestamp {timestamp_unik} agar script selalu dieksekusi ulang setiap refresh
     (function() {{
         try {{
             const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -41,7 +40,7 @@ def bunyikan_alarm_cuan():
                 osc.stop(ctx.currentTime + waktuMulai + durasi);
             }}
 
-            // Nada lonceng sukses (E5 -> B5)
+            // Timestamp {timestamp_unik} - Nada lonceng sukses (E5 -> B5)
             mainkanNada(659.25, 0.0, 0.4);
             mainkanNada(987.77, 0.18, 0.6);
         }} catch (e) {{
@@ -217,8 +216,8 @@ def tampilkan_dashboard_live():
         df_porto_emiten_ini['Total_Modal'] = df_porto_emiten_ini['Harga_Beli'] * df_porto_emiten_ini['Jumlah_Unit']
         df_porto_emiten_ini['Profit_Nominal'] = (harga_terakhir - df_porto_emiten_ini['Harga_Beli']) * df_porto_emiten_ini['Jumlah_Unit']
         df_porto_emiten_ini['Profit_Saat_Ini (%)'] = ((harga_terakhir - df_porto_emiten_ini['Harga_Beli']) / df_porto_emiten_ini['Harga_Beli']) * 100
-df_porto_emiten_ini['Status_Aksi'] = np.where(
-df_porto_emiten_ini['Profit_Saat_Ini (%)'] >= target_jual,
+        df_porto_emiten_ini['Status_Aksi'] = np.where(
+        df_porto_emiten_ini['Profit_Saat_Ini (%)'] >= target_jual,
 "🚨 SIAP JUAL SEKARANG!",
 "⏳ Tahan (Belum Capai Target)"
 )
@@ -230,7 +229,6 @@ st.success(
 f"🎯 ADA {len(unit_siap_jual)} TRANSAKSI YANG BOLEH DIJUAL SEKARANG! "
 f"Total {total_unit_jual:.7f} unit dengan estimasi profit {simbol_uang}{total_cuan_jual:,.2f}."
 )
-# Picu alarm suara jika diaktifkan
 if suara_aktif:
 bunyikan_alarm_cuan()
 else:
@@ -288,7 +286,7 @@ for idx, row in df_hapus_list.iterrows()
 ]
 pilihan_hapus = st.selectbox("Pilih transaksi yang sudah Anda jual:", opsi_hapus)
 if st.button("Hapus Transaksi Terpilih"):
-idx_hapus = int(pilihan_hapus.split(" | ").replace("Baris ", ""))
+idx_hapus = int(pilihan_hapus.split(" | ")[0].replace("Baris ", ""))
 st.session_state.portofolio_aktif = st.session_state.portofolio_aktif.drop(index=idx_hapus).reset_index(drop=True)
 st.rerun()
 if not st.session_state.portofolio_aktif.empty:
