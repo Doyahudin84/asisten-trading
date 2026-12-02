@@ -376,62 +376,248 @@ def tampilkan_dashboard_live():
 
 # Jalankan bagian yang auto-refresh
 tampilkan_dashboard_live()
-# --- SIMULASI MODAL UNTUK TARGET PROFIT TAHUNAN ---
+
+# --- SIMULASI MODAL (SINKRON DENGAN SAHAM TERPILIH) ---
 st.divider()
-st.subheader("🧮 Simulasi Modal untuk Target Profit Tahunan")
+st.subheader(f"🧮 Simulasi Modal — {ticker}")
 
-with st.expander("Hitung modal yang dibutuhkan", expanded=True):
-    s1, s2, s3 = st.columns(3)
-    target_tahunan = s1.number_input(
-        "Target profit setahun (Rp)", min_value=1.0, value=72_000_000.0, step=1_000_000.0, format="%.0f"
-    )
-    target_sim = s2.number_input(
-        "Target jual per unit trading (%)", min_value=0.1, value=float(target_jual), step=0.5,
-        help="Default mengikuti target dari profil saham yang aktif."
-    )
-    siklus = s3.number_input(
-        "Siklus per tahun", min_value=0.1, value=2.0, step=0.5,
-        help="Berapa kali rata-rata modal trading berhasil terjual di target dalam setahun. Ambil dari hasil backtest."
-    )
 
-    s4, s5 = st.columns(2)
-    rasio_hold = s4.slider(
-        "Rasio Hold : Trading", 0.0, 2.0, 1.0, 0.5,
-        help="BELI 1x = 0, BELI 2x = 1, BELI 3x = 2 unit Hold per 1 unit Trading."
-    )
-    kas_persen = s5.slider("Kas cadangan (% dari total modal)", 0, 50, 20, 5)
+@st.cache_data(ttl=3600)
+def ambil_kurs_ke_idr(mata_uang):
+    if mata_uang == "IDR":
+        return 1.0
+    try:
+        df_k = yf.download(f"{mata_uang}IDR=X", period="5d", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df_k.columns, pd.MultiIndex):
+            df_k.columns = df_k.columns.get_level_values(0)
+        return float(df_k['Close'].dropna().iloc[-1])
+    except Exception:
+        return None
 
-    def hitung_modal(target_pct, siklus_thn):
-        trading = target_tahunan / ((target_pct / 100) * siklus_thn)
-        hold = trading * rasio_hold
-        total = (trading + hold) / (1 - kas_persen / 100)
-        return trading, hold, total - trading - hold, total
 
-    m_trading, m_hold, m_kas, m_total = hitung_modal(target_sim, siklus)
-    return_perlu = target_tahunan / m_total * 100
+def backtest_strategi(df, hold_pct, b1_pct, b2_pct, tp_pct, pakai_rem):
+    """Backtest strategi dashboard. Satuan: 1 unit = 1.0 mata uang saham.
+    Trading dijual di target (cek harga High); Hold disimpan sampai akhir."""
+    d = df[['Close', 'High']].copy()
+    d['MA14'] = d['Close'].rolling(14).mean()
+    d['MA50'] = d['Close'].rolling(50).mean()
+    d['P'] = (d['Close'] - d['MA14']) / d['MA14'] * 100
+    d = d.dropna(subset=['MA14'])
+    if d.empty:
+        return None
 
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Modal Trading", f"Rp {m_trading:,.0f}")
-    k2.metric("Modal Hold", f"Rp {m_hold:,.0f}")
-    k3.metric("Kas Cadangan", f"Rp {m_kas:,.0f}")
-    k4.metric("Total Modal", f"Rp {m_total:,.0f}")
-    k5.metric("Return Tahunan Dibutuhkan", f"{return_perlu:.1f}%")
+    inv = []                       # unit trading aktif: (qty, harga_target, modal)
+    modal_hold, qty_hold = 0.0, 0.0
+    profit_real, n_tp, hari_tp, jeda = 0.0, 0, 0, 0
+    seri_modal = []
 
-    if return_perlu > 20:
-        st.warning("Return tahunan yang dibutuhkan di atas 20% dari total modal. Target ini agresif, pertimbangkan modal lebih besar atau target lebih kecil.")
+    for _, r in d.iterrows():
+        close, high, p = float(r['Close']), float(r['High']), float(r['P'])
 
-    st.markdown("**Total modal untuk berbagai skenario (sudah termasuk Hold & kas cadangan):**")
-    daftar_target = sorted({5.0, 7.0, 10.0, float(target_sim)})
-    df_sim = pd.DataFrame(
-        {f"{s} siklus/tahun": [hitung_modal(t, s)[3] for t in daftar_target] for s in (1, 2, 3)},
-        index=[f"Target jual {t:.1f}%" for t in daftar_target]
-    )
-    st.dataframe(df_sim.style.format("Rp {:,.0f}"), use_container_width=True)
+        # A. Take profit unit trading (Non-LIFO: tiap unit dicek sendiri)
+        sisa, tp_hari = [], False
+        for qty, tgt, modal in inv:
+            if high >= tgt:
+                profit_real += tgt * qty - modal
+                n_tp += 1
+                tp_hari = True
+            else:
+                sisa.append((qty, tgt, modal))
+        inv = sisa
+        hari_tp += int(tp_hari)
 
-    st.caption(
-        "Simulasi hitungan sederhana, bukan jaminan hasil. Tidak memasukkan fee broker, pajak, selisih kurs, "
-        "dan risiko unit tertahan di bawah harga beli. Ini bukan nasihat keuangan."
-    )
+        # B. Zona beli
+        if p > hold_pct:
+            pengali = 0
+        elif p >= b1_pct:
+            pengali = 1
+        elif p > b2_pct:
+            pengali = 2
+        else:
+            pengali = 3
+
+        # C. Rem darurat MA50: jeda 4 hari bursa setelah beli saat harga < MA50
+        ma50 = r['MA50']
+        if pengali > 0 and pakai_rem and pd.notna(ma50) and close < float(ma50):
+            if jeda > 0:
+                pengali = 0
+                jeda -= 1
+            else:
+                jeda = 4
+
+        # D. Beli: 1 unit trading + (pengali - 1) unit hold
+        if pengali > 0:
+            inv.append((1.0 / close, close * (1 + tp_pct / 100), 1.0))
+            if pengali > 1:
+                modal_hold += pengali - 1
+                qty_hold += (pengali - 1) / close
+
+        seri_modal.append(sum(m for _, _, m in inv) + modal_hold)
+
+    close_akhir = float(d['Close'].iloc[-1])
+    floating = sum(q * close_akhir - m for q, _, m in inv) + (qty_hold * close_akhir - modal_hold)
+    return {
+        'tahun': len(d) / 252,
+        'n_tp': n_tp,
+        'hari_tp': hari_tp,
+        'profit_real': profit_real,
+        'floating': floating,
+        'modal_puncak': max(seri_modal),
+        'modal_rata2': float(np.mean(seri_modal)),
+        'modal_hold': modal_hold,
+        'trading_aktif': len(inv),
+    }
+
+
+data_sim = ambil_data(ticker, periode)
+_, _, _, mata_uang_sim = ambil_profil_perusahaan(ticker)
+is_idr = (mata_uang_sim == "IDR")
+
+if data_sim.empty or len(data_sim) < 50:
+    st.info("Data belum cukup (minimal 50 hari bursa) untuk simulasi saham ini.")
+else:
+    harga_ref = float(data_sim['Close'].iloc[-1])
+    kurs_auto = ambil_kurs_ke_idr(mata_uang_sim)
+    tipe_saham = "Saham Indonesia (per lot)" if is_idr else f"Saham luar negeri ({mata_uang_sim}, fraksi)"
+    st.caption(f"{tipe_saham} | Harga acuan: {mata_uang_sim} {harga_ref:,.2f} | Data historis: {periode}")
+
+    # --- Input umum ---
+    i1, i2, i3, i4 = st.columns(4)
+    target_tahunan = i1.number_input("Target profit setahun (Rp)", min_value=1.0, value=72_000_000.0, step=1_000_000.0, format="%.0f")
+    unit_rp = i2.number_input("Nominal 1 unit beli (Rp)", min_value=1_000.0, value=100_000.0, step=5_000.0, format="%.0f")
+    kas_persen = i3.slider("Kas cadangan (%)", 0, 50, 20, 5)
+    if is_idr:
+        lot_lembar = i4.number_input("Lembar per 1 lot", min_value=1, value=100, step=1, help="Umumnya 100 lembar. Cek aturan terbaru di brokermu.")
+        kurs = 1.0
+    else:
+        lot_lembar = None
+        kurs = i4.number_input(
+            f"Kurs {mata_uang_sim}/IDR", min_value=1.0, value=float(kurs_auto or 16000.0), step=50.0, format="%.2f",
+            help="Diambil otomatis dari Yahoo Finance. Jika gagal, isi manual."
+        )
+        if kurs_auto is None:
+            st.warning("Kurs otomatis gagal diambil, kolom kurs berisi angka sementara. Isi dengan kurs yang benar.")
+    bunga_deposito = st.number_input("Pembanding: bunga deposito (% per tahun)", min_value=0.0, value=4.0, step=0.25)
+
+    tab_bt, tab_manual = st.tabs(["📈 Berdasarkan backtest saham ini", "✍️ Skenario manual (siklus)"])
+
+    # ================= TAB 1: BACKTEST =================
+    with tab_bt:
+        hasil = backtest_strategi(data_sim, batas_hold, batas_beli_1x, batas_beli_2x, target_jual, rem_ma50_aktif)
+        if hasil is None or hasil['tahun'] <= 0:
+            st.info("Data belum cukup untuk backtest.")
+        else:
+            thn = hasil['tahun']
+            p_thn = hasil['profit_real'] / thn            # profit per tahun per 1.0 unit
+            net_pl = hasil['profit_real'] + hasil['floating']
+            ret_net = net_pl / hasil['modal_rata2'] / thn * 100 if hasil['modal_rata2'] else 0.0
+
+            st.markdown(f"**Hasil backtest {ticker}** (target jual +{target_jual}%, Rem MA50: {'aktif' if rem_ma50_aktif else 'nonaktif'}, data {thn:.2f} tahun)")
+            b1, b2, b3, b4, b5 = st.columns(5)
+            b1.metric("Take profit / tahun", f"{hasil['n_tp'] / thn:.1f}x")
+            b2.metric("Profit terealisasi / tahun", f"{p_thn:+.2f} unit")
+            b3.metric("Modal puncak", f"{hasil['modal_puncak']:.1f} unit")
+            b4.metric("Floating P/L akhir", f"{hasil['floating']:+.2f} unit")
+            b5.metric("Net return / modal rata-rata", f"{ret_net:+.1f}% / thn")
+
+            if ret_net < bunga_deposito:
+                st.warning(f"Net return backtest ({ret_net:+.1f}% per tahun) lebih kecil dari deposito ({bunga_deposito:.2f}%) pada saham dan periode ini.")
+            if thn < 0.7:
+                st.info("Data kurang dari sekitar 8 bulan. Pilih periode 1y atau lebih di sidebar supaya hasilnya lebih bisa dipercaya.")
+
+            st.markdown("**A. Nominal 1 unit yang dibutuhkan untuk mencapai target**")
+            if p_thn <= 0:
+                st.error("Profit terealisasi ≤ 0 pada periode ini, target tidak bisa disimulasikan dari backtest.")
+            else:
+                unit_perlu = target_tahunan / p_thn
+                puncak_perlu = hasil['modal_puncak'] * unit_perlu
+                total_perlu = puncak_perlu / (1 - kas_persen / 100)
+                a1, a2, a3, a4 = st.columns(4)
+                a1.metric("Nominal 1 unit", f"Rp {unit_perlu:,.0f}")
+                a2.metric("Modal puncak", f"Rp {puncak_perlu:,.0f}")
+                a3.metric("Total modal + kas", f"Rp {total_perlu:,.0f}")
+                a4.metric("Return dibutuhkan", f"{target_tahunan / total_perlu * 100:.1f}%")
+
+            st.markdown("**B. Hasil jika memakai nominal 1 unit pilihanmu**")
+            profit_rp = p_thn * unit_rp
+            puncak_rp = hasil['modal_puncak'] * unit_rp
+            total_rp = puncak_rp / (1 - kas_persen / 100)
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Modal puncak", f"Rp {puncak_rp:,.0f}")
+            c2.metric("Total modal + kas", f"Rp {total_rp:,.0f}")
+            c3.metric("Profit terealisasi / tahun", f"Rp {profit_rp:,.0f}", f"≈ Rp {profit_rp / 12:,.0f} / bulan")
+            c4.metric("Pencapaian target", f"{profit_rp / target_tahunan * 100:.1f}%")
+
+            # --- Tabel pembelian sesuai jenis bursa ---
+            st.markdown(f"**C. Rencana beli per keputusan (1 unit = Rp {unit_rp:,.0f})**")
+            harga_idr_per_saham = harga_ref * kurs
+            baris = []
+            for nama, n_unit in [("BELI 1x (1 Trading)", 1), ("BELI 2x (1 Hold + 1 Trading)", 2), ("BELI 3x (2 Hold + 1 Trading)", 3)]:
+                if is_idr:
+                    harga_lot = harga_ref * lot_lembar
+                    lot_per_unit = int(unit_rp // harga_lot)
+                    baris.append({
+                        "Keputusan": nama,
+                        "Dana Rencana": f"Rp {unit_rp * n_unit:,.0f}",
+                        "Saham per Unit": f"{lot_per_unit} lot ({lot_per_unit * lot_lembar:,} lembar)",
+                        "Dana Terpakai": f"Rp {lot_per_unit * harga_lot * n_unit:,.0f}",
+                    })
+                else:
+                    saham_per_unit = unit_rp / harga_idr_per_saham
+                    baris.append({
+                        "Keputusan": nama,
+                        "Dana Rencana": f"Rp {unit_rp * n_unit:,.0f}",
+                        "Saham per Unit": f"{saham_per_unit:,.7f}",
+                        "Dana Terpakai": f"Rp {unit_rp * n_unit:,.0f}",
+                    })
+            st.dataframe(pd.DataFrame(baris), use_container_width=True, hide_index=True)
+
+            if is_idr:
+                harga_1_lot = harga_ref * lot_lembar
+                if unit_rp < harga_1_lot:
+                    st.error(f"Rp {unit_rp:,.0f} belum cukup untuk 1 lot ({lot_lembar} lembar × Rp {harga_ref:,.0f} = Rp {harga_1_lot:,.0f}). Naikkan nominal 1 unit minimal ke angka itu.")
+                else:
+                    st.caption(f"Harga 1 lot sekitar Rp {harga_1_lot:,.0f}. Dana yang tidak cukup untuk lot berikutnya tidak terpakai.")
+            else:
+                st.caption(f"Harga acuan Rp {harga_idr_per_saham:,.0f} per saham (kurs {kurs:,.2f}). Cek minimal order di broker untuk transaksi fraksi.")
+
+            st.caption(
+                "Hitungan dalam Rupiah memakai kurs saat ini dan mengabaikan pergerakan kurs ke depan, sehingga return aslinya "
+                "ikut naik atau turun mengikuti kurs untuk saham luar negeri. Take profit memakai harga High, jadi cenderung optimis. "
+                "Hasil dari satu saham dan satu periode, bukan jaminan, bukan nasihat keuangan."
+            )
+
+    # ================= TAB 2: MANUAL =================
+    with tab_manual:
+        m1, m2, m3 = st.columns(3)
+        target_sim = m1.number_input("Target jual per unit trading (%)", min_value=0.1, value=float(target_jual), step=0.5, key="man_target")
+        siklus = m2.number_input("Siklus per tahun", min_value=0.1, value=2.0, step=0.5, key="man_siklus",
+                                 help="Berapa kali rata-rata modal trading terjual di target dalam setahun.")
+        rasio_hold = m3.slider("Rasio Hold : Trading", 0.0, 2.0, 1.0, 0.5, key="man_hold",
+                               help="BELI 1x = 0, BELI 2x = 1, BELI 3x = 2 unit Hold per 1 unit Trading.")
+
+        def hitung_modal(target_pct, siklus_thn):
+            trading = target_tahunan / ((target_pct / 100) * siklus_thn)
+            hold = trading * rasio_hold
+            total = (trading + hold) / (1 - kas_persen / 100)
+            return trading, hold, total - trading - hold, total
+
+        mt, mh, mk, mtot = hitung_modal(target_sim, siklus)
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Modal Trading", f"Rp {mt:,.0f}")
+        k2.metric("Modal Hold", f"Rp {mh:,.0f}")
+        k3.metric("Kas Cadangan", f"Rp {mk:,.0f}")
+        k4.metric("Total Modal", f"Rp {mtot:,.0f}")
+        k5.metric("Return Dibutuhkan", f"{target_tahunan / mtot * 100:.1f}%")
+
+        daftar_target = sorted({5.0, 7.0, 10.0, float(target_sim)})
+        df_sim = pd.DataFrame(
+            {f"{s} siklus/tahun": [hitung_modal(t, s)[3] for t in daftar_target] for s in (1, 2, 3)},
+            index=[f"Target jual {t:.1f}%" for t in daftar_target]
+        )
+        st.dataframe(df_sim.style.format("Rp {:,.0f}"), use_container_width=True)
+        st.caption("Skenario hitungan sederhana tanpa fee, pajak, dan kurs. Bukan jaminan hasil, bukan nasihat keuangan.")
+
 # --- INPUT & MANAJEMEN PORTOFOLIO ---
 st.divider()
 st.subheader(f"📝 Kelola Catatan Portofolio ({ticker})")
