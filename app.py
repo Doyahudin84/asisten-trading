@@ -376,7 +376,62 @@ def tampilkan_dashboard_live():
 
 # Jalankan bagian yang auto-refresh
 tampilkan_dashboard_live()
+# --- SIMULASI MODAL UNTUK TARGET PROFIT TAHUNAN ---
+st.divider()
+st.subheader("🧮 Simulasi Modal untuk Target Profit Tahunan")
 
+with st.expander("Hitung modal yang dibutuhkan", expanded=True):
+    s1, s2, s3 = st.columns(3)
+    target_tahunan = s1.number_input(
+        "Target profit setahun (Rp)", min_value=1.0, value=72_000_000.0, step=1_000_000.0, format="%.0f"
+    )
+    target_sim = s2.number_input(
+        "Target jual per unit trading (%)", min_value=0.1, value=float(target_jual), step=0.5,
+        help="Default mengikuti target dari profil saham yang aktif."
+    )
+    siklus = s3.number_input(
+        "Siklus per tahun", min_value=0.1, value=2.0, step=0.5,
+        help="Berapa kali rata-rata modal trading berhasil terjual di target dalam setahun. Ambil dari hasil backtest."
+    )
+
+    s4, s5 = st.columns(2)
+    rasio_hold = s4.slider(
+        "Rasio Hold : Trading", 0.0, 2.0, 1.0, 0.5,
+        help="BELI 1x = 0, BELI 2x = 1, BELI 3x = 2 unit Hold per 1 unit Trading."
+    )
+    kas_persen = s5.slider("Kas cadangan (% dari total modal)", 0, 50, 20, 5)
+
+    def hitung_modal(target_pct, siklus_thn):
+        trading = target_tahunan / ((target_pct / 100) * siklus_thn)
+        hold = trading * rasio_hold
+        total = (trading + hold) / (1 - kas_persen / 100)
+        return trading, hold, total - trading - hold, total
+
+    m_trading, m_hold, m_kas, m_total = hitung_modal(target_sim, siklus)
+    return_perlu = target_tahunan / m_total * 100
+
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Modal Trading", f"Rp {m_trading:,.0f}")
+    k2.metric("Modal Hold", f"Rp {m_hold:,.0f}")
+    k3.metric("Kas Cadangan", f"Rp {m_kas:,.0f}")
+    k4.metric("Total Modal", f"Rp {m_total:,.0f}")
+    k5.metric("Return Tahunan Dibutuhkan", f"{return_perlu:.1f}%")
+
+    if return_perlu > 20:
+        st.warning("Return tahunan yang dibutuhkan di atas 20% dari total modal. Target ini agresif, pertimbangkan modal lebih besar atau target lebih kecil.")
+
+    st.markdown("**Total modal untuk berbagai skenario (sudah termasuk Hold & kas cadangan):**")
+    daftar_target = sorted({5.0, 7.0, 10.0, float(target_sim)})
+    df_sim = pd.DataFrame(
+        {f"{s} siklus/tahun": [hitung_modal(t, s)[3] for t in daftar_target] for s in (1, 2, 3)},
+        index=[f"Target jual {t:.1f}%" for t in daftar_target]
+    )
+    st.dataframe(df_sim.style.format("Rp {:,.0f}"), use_container_width=True)
+
+    st.caption(
+        "Simulasi hitungan sederhana, bukan jaminan hasil. Tidak memasukkan fee broker, pajak, selisih kurs, "
+        "dan risiko unit tertahan di bawah harga beli. Ini bukan nasihat keuangan."
+    )
 # --- INPUT & MANAJEMEN PORTOFOLIO ---
 st.divider()
 st.subheader(f"📝 Kelola Catatan Portofolio ({ticker})")
