@@ -335,7 +335,7 @@ def tampilkan_dashboard_live():
         st.warning(f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli)** — Harga di atas {batas_hold:+}% dari MA14. Tunggu koreksi atau fokus cek target jual.")
     elif sedang_jeda_rem:
         st.error(info_jeda_teks)
-        elif not rr_lolos:
+    elif not rr_lolos:
         st.warning(f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — Beli sekarang SL-nya {simbol_uang}{sl:,.2f}, belum memenuhi R:R. Tunggu harga turun ke **{simbol_uang}{pmax:,.2f}** atau lebih rendah (SL di sana {simbol_uang}{sl_di_pmax:,.2f}).")   else:
         catatan_ma50 = " (Catatan: Harga < MA50, maksimal 1x per minggu)" if (rem_ma50_aktif and di_bawah_ma50) else ""
         if persen_terakhir >= batas_beli_1x:
