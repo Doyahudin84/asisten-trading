@@ -277,40 +277,63 @@ def tampilkan_dashboard_live():
     info_sektor_teks += f" | **Profil Aktif:** {profil_saham} (Target +{target_jual}%)"
     st.markdown(info_sektor_teks)
 
-    target_harga_baru = harga_terakhir * (1 + target_jual / 100)
-
-    # --- KUNCI REWARD:RISK (berlaku untuk unit Trading, bukan unit Hold) ---
-    tp = target_jual / 100
-    uptrend = harga_terakhir >= ma50_terakhir
-    idr = (mata_uang == "IDR")
-    sl_mentah = ma50_terakhir * (1 - buffer_sl / 100) if uptrend else harga_terakhir * (1 - tp / min_rr)
-    sl = bulat_naik(sl_mentah, fraksi_idx(sl_mentah) if idr else 0.01)
-    if uptrend:
-        reward = harga_terakhir * tp
-        pmax_mentah = min_rr * sl / (min_rr - tp)
+    # --- CARA 2: INPUT HARGA RENCANA BELI (DEFAULT = HARGA PASAR SAAT INI) ---
+    c_plan, c_info_plan = st.columns([1.2, 2.8])
+    step_harga = float(fraksi_idx(harga_terakhir)) if mata_uang == "IDR" else 0.01
+    harga_rencana = c_plan.number_input(
+        f"🎯 Harga Rencana Beli ({mata_uang})",
+        min_value=step_harga,
+        value=round(harga_terakhir, 2),
+        step=step_harga,
+        format="%.2f",
+        key=f"rencana_beli_{ticker}",
+        help="Default mengikuti harga pasar saat ini. Ubah angka ini jika ingin simulasi pasang antrean beli (limit order) di harga tertentu."
+    )
+    beda_rencana_pct = ((harga_rencana - harga_terakhir) / harga_terakhir) * 100
+    if abs(beda_rencana_pct) < 0.01:
+        c_info_plan.info("📌 **Acuan Aktif: Harga Pasar Saat Ini.** Target jual, SL, dan keputusan aksi dihitung dari harga pasar.")
     else:
-        reward = min(harga_terakhir * tp, ma50_terakhir - harga_terakhir)  # target terhalang MA50
-        pmax_mentah = ma50_terakhir / (1 + tp)
+        c_info_plan.warning(
+            f"✏️ **Acuan Aktif: Harga Rencana ({simbol_uang}{harga_rencana:,.2f} | {beda_rencana_pct:+.2f}% vs pasar).** "
+            f"Seluruh hitungan di bawah menyesuaikan titik masuk ini."
+        )
+
+    # --- KUNCI REWARD:RISK (BERBASIS HARGA RENCANA BELI) ---
+    tp = target_jual / 100
+    idr = (mata_uang == "IDR")
+    uptrend = harga_rencana >= ma50_terakhir
+    persen_rencana_ma14 = ((harga_rencana - ma14_terakhir) / ma14_terakhir) * 100
+
+    target_harga_baru = harga_rencana * (1 + tp)
+
+    # Batas Plafon R:R (pmax) mengacu pada struktur MA50 saat ini
+    sl_ref_pasar = ma50_terakhir * (1 - buffer_sl / 100) if (harga_terakhir >= ma50_terakhir) else harga_terakhir * (1 - tp / min_rr)
+    sl_ref_pasar = bulat_naik(sl_ref_pasar, fraksi_idx(sl_ref_pasar) if idr else 0.01)
+    pmax_mentah = (min_rr * sl_ref_pasar / (min_rr - tp)) if (harga_terakhir >= ma50_terakhir) else (ma50_terakhir / (1 + tp))
     pmax = bulat_turun(pmax_mentah, fraksi_idx(pmax_mentah) if idr else 0.01)
-    risiko = harga_terakhir - sl
+    sl_di_pmax = sl_ref_pasar if (harga_terakhir >= ma50_terakhir) else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
+
+    # SL & R:R spesifik untuk Harga Rencana Beli
+    sl_mentah = ma50_terakhir * (1 - buffer_sl / 100) if uptrend else harga_rencana * (1 - tp / min_rr)
+    sl = bulat_naik(sl_mentah, fraksi_idx(sl_mentah) if idr else 0.01)
+    reward = (harga_rencana * tp) if uptrend else min(harga_rencana * tp, ma50_terakhir - harga_rencana)
+    risiko = harga_rencana - sl
     rr_aktual = max(reward, 0) / risiko if risiko > 0 else 0.0
     rr_lolos = round(rr_aktual, 2) >= min_rr
 
     col1, col2, col3, col4 = st.columns(4)
     col1.metric(label_harga, f"{simbol_uang}{harga_terakhir:,.2f}")
-    col2.metric("Garis MA14", f"{simbol_uang}{ma14_terakhir:,.2f}", f"{persen_terakhir:+.2f}% vs MA14")
+    col2.metric("Garis MA14", f"{simbol_uang}{ma14_terakhir:,.2f}", f"{persen_rencana_ma14:+.2f}% (rencana vs MA14)")
     col3.metric("Garis MA50 (Tren)", f"{simbol_uang}{ma50_terakhir:,.2f}", f"{persen_ma50:+.2f}% vs MA50")
-    col4.metric("Target Jual Unit Baru", f"{simbol_uang}{target_harga_baru:,.2f}", f"+{target_jual:.1f}%")
-
-    sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
+    col4.metric("Target Jual Unit Baru", f"{simbol_uang}{target_harga_baru:,.2f}", f"+{target_jual:.1f}% dari rencana beli")
 
     r1, r2, r3, r4 = st.columns(4)
     r1.metric(
-        "SL jika beli sekarang",
+        "SL (sesuai rencana beli)",
         f"{simbol_uang}{sl:,.2f}",
-        f"-{risiko / harga_terakhir * 100:.2f}% dari harga",
+        f"-{risiko / harga_rencana * 100:.2f}% dari rencana beli" if harga_rencana > 0 else "0.00%",
         delta_color="off",
-        help="Batas Stop Loss jika Anda masuk di harga pasar saat ini."
+        help="Batas Stop Loss jika Anda masuk di Harga Rencana Beli."
     )
     r2.metric(
         "Harga Beli Maks (R:R)",
@@ -328,13 +351,12 @@ def tampilkan_dashboard_live():
         help="Batas Stop Loss jika Anda membeli tepat di Harga Beli Maks."
     )
     r4.metric(
-        "R:R Aktual (harga sekarang)",
+        "R:R Aktual (rencana beli)",
         f"{rr_aktual:.2f}x",
         "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
         delta_color="normal" if rr_lolos else "inverse",
         help=f"Perbandingan potensi profit (+{target_jual:.1f}% atau terhalang MA50) dibagi jarak risiko ke Stop Loss."
     )
-
 
     # Portofolio emiten ini (dipakai Rem MA50 dan monitor di bawah)
     df_porto = st.session_state.portofolio_aktif[
@@ -342,7 +364,7 @@ def tampilkan_dashboard_live():
     ].copy()
 
     # Rem Darurat MA50: jeda 5 hari bursa (~7 hari kalender) sejak pembelian terakhir
-    di_bawah_ma50 = harga_terakhir < ma50_terakhir
+    di_bawah_ma50 = harga_rencana < ma50_terakhir
     sedang_jeda_rem = False
     info_jeda_teks = ""
     if rem_ma50_aktif and di_bawah_ma50 and not df_porto.empty:
@@ -352,19 +374,20 @@ def tampilkan_dashboard_live():
         if selisih_hari < 7:
             sedang_jeda_rem = True
             info_jeda_teks = (
-                f"🛑 **REM DARURAT MA50 AKTIF:** Harga di bawah MA50 ({persen_ma50:+.2f}%) dan pembelian terakhir "
+                f"🛑 **REM DARURAT MA50 AKTIF:** Harga rencana di bawah MA50 ({persen_ma50:+.2f}%) dan pembelian terakhir "
                 f"baru pada {tgl_beli_terakhir}. Tunggu {7 - selisih_hari} hari lagi sebelum membeli kembali."
             )
+
     st.caption(
-        f"ℹ️ **Cara Baca:** **Zona Aksi** diukur dari jarak harga ke **MA14** (beli jika ≤ {batas_hold:+.1f}%), "
+        f"ℹ️ **Cara Baca:** **Zona Aksi** diukur dari jarak harga rencana ke **MA14** (beli jika ≤ {batas_hold:+.1f}%), "
         f"sedangkan **Harga Beli Maks ({simbol_uang}{pmax:,.2f})** adalah batas atas agar rasio **R:R ≥ {min_rr:.1f}x** tetap layak."
     )
 
-    if persen_terakhir > batas_hold:
+    if persen_rencana_ma14 > batas_hold:
         st.warning(
-            f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli Baru)** — Harga ({persen_terakhir:+.2f}%) sudah melewati batas atas "
-            f"+{batas_hold:.1f}% dari MA14 (rawan koreksi jangka pendek). Pertahankan unit lama dan jangan kejar harga, "
-            f"meskipun masih di bawah plafon R:R ({simbol_uang}{pmax:,.2f})."
+            f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli di Harga Ini)** — Harga rencana ({persen_rencana_ma14:+.2f}%) sudah melewati batas atas "
+            f"+{batas_hold:.1f}% dari MA14 (rawan koreksi jangka pendek). Pertahankan unit lama atau turunkan harga rencana beli "
+            f"mendekati MA14 ({simbol_uang}{ma14_terakhir:,.2f})."
         )
     elif sedang_jeda_rem:
         st.error(
@@ -377,8 +400,8 @@ def tampilkan_dashboard_live():
             else f"jarak ke Stop Loss ({simbol_uang}{sl:,.2f}) terlalu lebar"
         )
         st.warning(
-            f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — Harga sudah masuk zona diskon MA14, "
-            f"namun belum layak beli karena {alasan_rr}. Tunggu harga turun ke **{simbol_uang}{pmax:,.2f}** "
+            f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — Sudah masuk zona diskon MA14, "
+            f"namun belum layak beli karena {alasan_rr}. Turunkan harga rencana ke **{simbol_uang}{pmax:,.2f}** "
             f"atau lebih rendah (SL di sana {simbol_uang}{sl_di_pmax:,.2f})."
         )
     else:
@@ -387,15 +410,15 @@ def tampilkan_dashboard_live():
             if (rem_ma50_aktif and di_bawah_ma50)
             else ""
         )
-        if persen_terakhir >= batas_beli_1x:
+        if persen_rencana_ma14 >= batas_beli_1x:
             st.info(
-                f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Harga ({persen_terakhir:+.2f}%) berada di zona normal "
+                f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Harga rencana ({persen_rencana_ma14:+.2f}%) berada di zona normal "
                 f"({batas_beli_1x:+.1f}% s/d {batas_hold:+.1f}% vs MA14) dan R:R lolos ({rr_aktual:.2f}x). "
                 f"Target jual: **{simbol_uang}{target_harga_baru:,.2f}** (+{target_jual:.1f}%).{catatan_ma50}"
             )
-        elif persen_terakhir > batas_beli_2x:
+        elif persen_rencana_ma14 > batas_beli_2x:
             st.success(
-                f"🔥 **KEPUTUSAN BELI: BELI 2x (1 Unit Hold + 1 Unit Trading)** — Harga diskon sedang ({persen_terakhir:+.2f}% vs MA14) "
+                f"🔥 **KEPUTUSAN BELI: BELI 2x (1 Unit Hold + 1 Unit Trading)** — Harga diskon sedang ({persen_rencana_ma14:+.2f}% vs MA14) "
                 f"dan R:R lolos ({rr_aktual:.2f}x). **1 unit** untuk dijual di **{simbol_uang}{target_harga_baru:,.2f}**, "
                 f"**1 unit** disimpan untuk investasi jangka panjang.{catatan_ma50}"
             )
@@ -406,7 +429,6 @@ def tampilkan_dashboard_live():
                 f"**2 unit** disimpan untuk investasi jangka panjang.{catatan_ma50}"
             )
 
-    st.divider()
 
     # --- MONITOR PROFIT PORTOFOLIO REAL-TIME ---
     st.subheader(f"💼 Monitor Unit Trading {nama_perusahaan} ({ticker}) — Non-LIFO")
