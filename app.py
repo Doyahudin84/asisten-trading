@@ -304,7 +304,7 @@ def tampilkan_dashboard_live():
 
     sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
 
-        r1, r2, r3, r4 = st.columns(4)
+    r1, r2, r3, r4 = st.columns(4)
     r1.metric(
         "SL jika beli sekarang",
         f"{simbol_uang}{sl:,.2f}",
