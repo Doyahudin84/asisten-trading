@@ -304,12 +304,37 @@ def tampilkan_dashboard_live():
 
     sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
 
-    r1, r2, r3, r4 = st.columns(4)
-    r1.metric("SL jika beli sekarang", f"{simbol_uang}{sl:,.2f}", f"-{risiko / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
-    r2.metric("Harga Beli Maks (R:R)", f"{simbol_uang}{pmax:,.2f}")
-    r3.metric("SL jika beli di harga maks", f"{simbol_uang}{sl_di_pmax:,.2f}", f"-{(pmax - sl_di_pmax) / pmax * 100:.2f}% dari harga", delta_color="off")
-    r4.metric("R:R Aktual (harga sekarang)", f"{rr_aktual:.2f}x", "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
-              delta_color="normal" if rr_lolos else "inverse")
+        r1, r2, r3, r4 = st.columns(4)
+    r1.metric(
+        "SL jika beli sekarang",
+        f"{simbol_uang}{sl:,.2f}",
+        f"-{risiko / harga_terakhir * 100:.2f}% dari harga",
+        delta_color="off",
+        help="Batas Stop Loss jika Anda masuk di harga pasar saat ini."
+    )
+    r2.metric(
+        "Harga Beli Maks (R:R)",
+        f"{simbol_uang}{pmax:,.2f}",
+        help=(
+            f"Plafon harga tertinggi agar rasio untung-rugi (R:R) tetap minimal {min_rr:.1f}x. "
+            f"Angka ini dihitung dari batas risiko/MA50—bukan dari MA14—sehingga bisa berada di atas MA14."
+        )
+    )
+    r3.metric(
+        "SL jika beli di harga maks",
+        f"{simbol_uang}{sl_di_pmax:,.2f}",
+        f"-{(pmax - sl_di_pmax) / pmax * 100:.2f}% dari harga",
+        delta_color="off",
+        help="Batas Stop Loss jika Anda membeli tepat di Harga Beli Maks."
+    )
+    r4.metric(
+        "R:R Aktual (harga sekarang)",
+        f"{rr_aktual:.2f}x",
+        "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
+        delta_color="normal" if rr_lolos else "inverse",
+        help=f"Perbandingan potensi profit (+{target_jual:.1f}% atau terhalang MA50) dibagi jarak risiko ke Stop Loss."
+    )
+
 
     # Portofolio emiten ini (dipakai Rem MA50 dan monitor di bawah)
     df_porto = st.session_state.portofolio_aktif[
@@ -330,21 +355,56 @@ def tampilkan_dashboard_live():
                 f"🛑 **REM DARURAT MA50 AKTIF:** Harga di bawah MA50 ({persen_ma50:+.2f}%) dan pembelian terakhir "
                 f"baru pada {tgl_beli_terakhir}. Tunggu {7 - selisih_hari} hari lagi sebelum membeli kembali."
             )
+    st.caption(
+        f"ℹ️ **Cara Baca:** **Zona Aksi** diukur dari jarak harga ke **MA14** (beli jika ≤ {batas_hold:+.1f}%), "
+        f"sedangkan **Harga Beli Maks ({simbol_uang}{pmax:,.2f})** adalah batas atas agar rasio **R:R ≥ {min_rr:.1f}x** tetap layak."
+    )
 
     if persen_terakhir > batas_hold:
-        st.warning(f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli)** — Harga di atas {batas_hold:+}% dari MA14. Tunggu koreksi atau fokus cek target jual.")
+        st.warning(
+            f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli Baru)** — Harga ({persen_terakhir:+.2f}%) sudah melewati batas atas "
+            f"+{batas_hold:.1f}% dari MA14 (rawan koreksi jangka pendek). Pertahankan unit lama dan jangan kejar harga, "
+            f"meskipun masih di bawah plafon R:R ({simbol_uang}{pmax:,.2f})."
+        )
     elif sedang_jeda_rem:
-        st.error(info_jeda_teks)
+        st.error(
+            f"{info_jeda_teks} *(Sinyal MA14 diabaikan sementara karena tren utama masih di bawah MA50)*."
+        )
     elif not rr_lolos:
-        st.warning(f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — Beli sekarang SL-nya {simbol_uang}{sl:,.2f}, belum memenuhi R:R. Tunggu harga turun ke **{simbol_uang}{pmax:,.2f}** atau lebih rendah (SL di sana {simbol_uang}{sl_di_pmax:,.2f}).")
+        alasan_rr = (
+            "target profit terhalang resistensi MA50"
+            if not uptrend
+            else f"jarak ke Stop Loss ({simbol_uang}{sl:,.2f}) terlalu lebar"
+        )
+        st.warning(
+            f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — Harga sudah masuk zona diskon MA14, "
+            f"namun belum layak beli karena {alasan_rr}. Tunggu harga turun ke **{simbol_uang}{pmax:,.2f}** "
+            f"atau lebih rendah (SL di sana {simbol_uang}{sl_di_pmax:,.2f})."
+        )
     else:
-        catatan_ma50 = " (Catatan: Harga < MA50, maksimal 1x per minggu)" if (rem_ma50_aktif and di_bawah_ma50) else ""
+        catatan_ma50 = (
+            " ⚠️ *Perhatian: Harga di bawah MA50 (tren turun), pembelian dibatasi maksimal 1x per 7 hari.*"
+            if (rem_ma50_aktif and di_bawah_ma50)
+            else ""
+        )
         if persen_terakhir >= batas_beli_1x:
-            st.info(f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Zona normal ({batas_beli_1x:+}% s/d {batas_hold:+}%). Target jual: **{simbol_uang}{target_harga_baru:,.2f}** (+{target_jual}%).{catatan_ma50}")
+            st.info(
+                f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Harga ({persen_terakhir:+.2f}%) berada di zona normal "
+                f"({batas_beli_1x:+.1f}% s/d {batas_hold:+.1f}% vs MA14) dan R:R lolos ({rr_aktual:.2f}x). "
+                f"Target jual: **{simbol_uang}{target_harga_baru:,.2f}** (+{target_jual:.1f}%).{catatan_ma50}"
+            )
         elif persen_terakhir > batas_beli_2x:
-            st.success(f"🔥 **KEPUTUSAN BELI: BELI 2x (1 Hold + 1 Unit Trading)** — Diskon sedang. Target jual unit trading: **{simbol_uang}{target_harga_baru:,.2f}**.{catatan_ma50}")
+            st.success(
+                f"🔥 **KEPUTUSAN BELI: BELI 2x (1 Unit Hold + 1 Unit Trading)** — Harga diskon sedang ({persen_terakhir:+.2f}% vs MA14) "
+                f"dan R:R lolos ({rr_aktual:.2f}x). **1 unit** untuk dijual di **{simbol_uang}{target_harga_baru:,.2f}**, "
+                f"**1 unit** disimpan untuk investasi jangka panjang.{catatan_ma50}"
+            )
         else:
-            st.success(f"💎 **KEPUTUSAN BELI: BELI 3x (2 Hold + 1 Unit Trading)** — Diskon dalam (<= {batas_beli_2x}%). Target jual unit trading: **{simbol_uang}{target_harga_baru:,.2f}**.{catatan_ma50}")
+            st.success(
+                f"💎 **KEPUTUSAN BELI: BELI 3x (2 Unit Hold + 1 Unit Trading)** — Harga diskon dalam (≤ {batas_beli_2x:+.1f}% vs MA14) "
+                f"dan R:R lolos ({rr_aktual:.2f}x). **1 unit** untuk dijual di **{simbol_uang}{target_harga_baru:,.2f}**, "
+                f"**2 unit** disimpan untuk investasi jangka panjang.{catatan_ma50}"
+            )
 
     st.divider()
 
