@@ -302,10 +302,13 @@ def tampilkan_dashboard_live():
     col3.metric("Garis MA50 (Tren)", f"{simbol_uang}{ma50_terakhir:,.2f}", f"{persen_ma50:+.2f}% vs MA50")
     col4.metric("Target Jual Unit Baru", f"{simbol_uang}{target_harga_baru:,.2f}", f"+{target_jual:.1f}%")
 
-    r1, r2, r3 = st.columns(3)
-    r1.metric("Stop Loss (SL)", f"{simbol_uang}{sl:,.2f}", f"-{risiko / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
+       sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
+
+    r1, r2, r3, r4 = st.columns(4)
+    r1.metric("SL jika beli sekarang", f"{simbol_uang}{sl:,.2f}", f"-{risiko / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
     r2.metric("Harga Beli Maks (R:R)", f"{simbol_uang}{pmax:,.2f}")
-    r3.metric("R:R Aktual", f"{rr_aktual:.2f}x", "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
+    r3.metric("SL jika beli di harga maks", f"{simbol_uang}{sl_di_pmax:,.2f}", f"-{(pmax - sl_di_pmax) / pmax * 100:.2f}% dari harga", delta_color="off")
+    r4.metric("R:R Aktual (harga sekarang)", f"{rr_aktual:.2f}x", "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
               delta_color="normal" if rr_lolos else "inverse")
 
     # Portofolio emiten ini (dipakai Rem MA50 dan monitor di bawah)
