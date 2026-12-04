@@ -302,7 +302,7 @@ def tampilkan_dashboard_live():
     col3.metric("Garis MA50 (Tren)", f"{simbol_uang}{ma50_terakhir:,.2f}", f"{persen_ma50:+.2f}% vs MA50")
     col4.metric("Target Jual Unit Baru", f"{simbol_uang}{target_harga_baru:,.2f}", f"+{target_jual:.1f}%")
 
-       sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
+    sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
 
     r1, r2, r3, r4 = st.columns(4)
     r1.metric("SL jika beli sekarang", f"{simbol_uang}{sl:,.2f}", f"-{risiko / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
