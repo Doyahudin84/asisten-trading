@@ -1,4 +1,5 @@
 import hashlib
+import math
 import time
 from datetime import datetime, timezone
 
@@ -9,6 +10,24 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
+
+
+# --- HELPER FRAKSI HARGA BEI (dipakai untuk membulatkan SL & harga beli maks) ---
+def fraksi_idx(harga):
+    if harga < 200: return 1
+    if harga < 500: return 2
+    if harga < 2000: return 5
+    if harga < 5000: return 10
+    return 25
+
+
+def bulat_naik(x, tick):
+    return math.ceil(x / tick - 1e-9) * tick
+
+
+def bulat_turun(x, tick):
+    return math.floor(x / tick + 1e-9) * tick
+
 
 # Konfigurasi Halaman Web
 st.set_page_config(page_title="Asisten Trading MA14 & Non-LIFO Pro", page_icon="📈", layout="wide")
@@ -91,6 +110,10 @@ with st.sidebar.expander("🔧 Rincian Angka Batas & Target", expanded=("Kustom"
     target_jual = st.number_input("Target Profit Jual (%)", value=def_tgt, step=0.5, key=f"tgt_{profil_saham}")
 
 rem_ma50_aktif = st.sidebar.checkbox("🛑 Aktifkan Rem Darurat MA50 (Jeda 5 Hari jika < MA50)", value=True)
+
+st.sidebar.subheader("⚖️ Kunci Reward:Risk")
+min_rr = st.sidebar.number_input("Min Reward:Risk (x)", min_value=1.0, value=2.0, step=0.5)
+buffer_sl = st.sidebar.number_input("Buffer SL di bawah MA50 (%) — uptrend", min_value=0.0, value=1.0, step=0.5)
 
 st.sidebar.divider()
 auto_refresh = st.sidebar.checkbox("🔄 Auto-Refresh Live (60 Detik)", value=True)
@@ -256,11 +279,34 @@ def tampilkan_dashboard_live():
 
     target_harga_baru = harga_terakhir * (1 + target_jual / 100)
 
+    # --- KUNCI REWARD:RISK (berlaku untuk unit Trading, bukan unit Hold) ---
+    tp = target_jual / 100
+    uptrend = harga_terakhir >= ma50_terakhir
+    idr = (mata_uang == "IDR")
+    sl_mentah = ma50_terakhir * (1 - buffer_sl / 100) if uptrend else harga_terakhir * (1 - tp / min_rr)
+    sl = bulat_naik(sl_mentah, fraksi_idx(sl_mentah) if idr else 0.01)
+    if uptrend:
+        reward = harga_terakhir * tp
+        pmax_mentah = min_rr * sl / (min_rr - tp)
+    else:
+        reward = min(harga_terakhir * tp, ma50_terakhir - harga_terakhir)  # target terhalang MA50
+        pmax_mentah = ma50_terakhir / (1 + tp)
+    pmax = bulat_turun(pmax_mentah, fraksi_idx(pmax_mentah) if idr else 0.01)
+    risiko = harga_terakhir - sl
+    rr_aktual = max(reward, 0) / risiko if risiko > 0 else 0.0
+    rr_lolos = round(rr_aktual, 2) >= min_rr
+
     col1, col2, col3, col4 = st.columns(4)
     col1.metric(label_harga, f"{simbol_uang}{harga_terakhir:,.2f}")
     col2.metric("Garis MA14", f"{simbol_uang}{ma14_terakhir:,.2f}", f"{persen_terakhir:+.2f}% vs MA14")
     col3.metric("Garis MA50 (Tren)", f"{simbol_uang}{ma50_terakhir:,.2f}", f"{persen_ma50:+.2f}% vs MA50")
     col4.metric("Target Jual Unit Baru", f"{simbol_uang}{target_harga_baru:,.2f}", f"+{target_jual:.1f}%")
+
+    r1, r2, r3 = st.columns(3)
+    r1.metric("Stop Loss (SL)", f"{simbol_uang}{sl:,.2f}", f"-{risiko / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
+    r2.metric("Harga Beli Maks (R:R)", f"{simbol_uang}{pmax:,.2f}")
+    r3.metric("R:R Aktual", f"{rr_aktual:.2f}x", "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
+              delta_color="normal" if rr_lolos else "inverse")
 
     # Portofolio emiten ini (dipakai Rem MA50 dan monitor di bawah)
     df_porto = st.session_state.portofolio_aktif[
@@ -286,6 +332,8 @@ def tampilkan_dashboard_live():
         st.warning(f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli)** — Harga di atas {batas_hold:+}% dari MA14. Tunggu koreksi atau fokus cek target jual.")
     elif sedang_jeda_rem:
         st.error(info_jeda_teks)
+    elif not rr_lolos:
+        st.warning(f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — SL {simbol_uang}{sl:,.2f}. Harga beli maksimal agar R:R terpenuhi: **{simbol_uang}{pmax:,.2f}**.")
     else:
         catatan_ma50 = " (Catatan: Harga < MA50, maksimal 1x per minggu)" if (rem_ma50_aktif and di_bawah_ma50) else ""
         if persen_terakhir >= batas_beli_1x:
@@ -308,7 +356,15 @@ def tampilkan_dashboard_live():
 
         # Toleransi kecil agar harga yang pas di target tidak lolos karena pembulatan
         siap = df_porto['Profit_Saat_Ini (%)'] >= target_jual - 1e-9
-        df_porto['Status_Aksi'] = np.where(siap, "🚨 SIAP JUAL SEKARANG!", "⏳ Tahan (Belum Capai Target)")
+        df_porto['Stop_Loss'] = df_porto['Harga_Beli'] * (1 - (target_jual / min_rr) / 100)
+        tembus_sl = (harga_terakhir <= df_porto['Stop_Loss']) & ~siap
+        df_porto['Status_Aksi'] = np.select(
+            [siap, tembus_sl],
+            ["🚨 SIAP JUAL SEKARANG!", "⚠️ TEMBUS STOP LOSS (Evaluasi)"],
+            default="⏳ Tahan (Belum Capai Target)"
+        )
+        if tembus_sl.any():
+            st.error(f"⚠️ {int(tembus_sl.sum())} unit sudah menembus stop loss (−{target_jual / min_rr:.1f}% dari harga beli). Evaluasi sesuai rencana Anda.")
         unit_siap_jual = df_porto[siap]
 
         if not unit_siap_jual.empty:
@@ -332,6 +388,7 @@ def tampilkan_dashboard_live():
             'Harga_Beli': f'{simbol_uang}{{:,.2f}}',
             'Jumlah_Unit': '{:,.7f}',
             'Target_Jual': f'{simbol_uang}{{:,.2f}}',
+            'Stop_Loss': f'{simbol_uang}{{:,.2f}}',
             'Total_Modal': f'{simbol_uang}{{:,.2f}}',
             'Profit_Nominal': f'{simbol_uang}{{:,.2f}}',
             'Profit_Saat_Ini (%)': '{:+.2f}%'
@@ -395,10 +452,11 @@ def ambil_kurs_ke_idr(mata_uang):
         return None
 
 
-def backtest_strategi(df, hold_pct, b1_pct, b2_pct, tp_pct, pakai_rem):
+def backtest_strategi(df, hold_pct, b1_pct, b2_pct, tp_pct, pakai_rem, min_rr=2.0, buffer_sl_pct=1.0):
     """Backtest strategi dashboard. Satuan: 1 unit = 1.0 mata uang saham.
-    Trading dijual di target (cek harga High); Hold disimpan sampai akhir."""
-    d = df[['Close', 'High']].copy()
+    Trading keluar di stop loss (dicek lebih dulu) atau target profit (cek harga High);
+    Hold disimpan sampai akhir."""
+    d = df[['Open', 'High', 'Low', 'Close']].copy()
     d['MA14'] = d['Close'].rolling(14).mean()
     d['MA50'] = d['Close'].rolling(50).mean()
     d['P'] = (d['Close'] - d['MA14']) / d['MA14'] * 100
@@ -406,23 +464,30 @@ def backtest_strategi(df, hold_pct, b1_pct, b2_pct, tp_pct, pakai_rem):
     if d.empty:
         return None
 
-    inv = []                       # unit trading aktif: (qty, harga_target, modal)
+    tp = tp_pct / 100
+    inv = []                       # unit trading aktif: (qty, target, modal, stop_loss)
     modal_hold, qty_hold = 0.0, 0.0
-    profit_real, n_tp, hari_tp, jeda = 0.0, 0, 0, 0
+    profit_real, n_tp, n_sl, hari_tp = 0.0, 0, 0, 0
+    hari_sejak_beli = 99
     seri_modal = []
 
     for _, r in d.iterrows():
-        close, high, p = float(r['Close']), float(r['High']), float(r['P'])
+        open_, high, low = float(r['Open']), float(r['High']), float(r['Low'])
+        close, p = float(r['Close']), float(r['P'])
+        hari_sejak_beli += 1
 
-        # A. Take profit unit trading (Non-LIFO: tiap unit dicek sendiri)
+        # A. Exit unit trading: stop loss dicek lebih dulu, lalu take profit
         sisa, tp_hari = [], False
-        for qty, tgt, modal in inv:
-            if high >= tgt:
+        for qty, tgt, modal, sl in inv:
+            if low <= sl:
+                profit_real += min(sl, open_) * qty - modal   # gap turun: keluar di harga open
+                n_sl += 1
+            elif high >= tgt:
                 profit_real += tgt * qty - modal
                 n_tp += 1
                 tp_hari = True
             else:
-                sisa.append((qty, tgt, modal))
+                sisa.append((qty, tgt, modal, sl))
         inv = sisa
         hari_tp += int(tp_hari)
 
@@ -436,29 +501,42 @@ def backtest_strategi(df, hold_pct, b1_pct, b2_pct, tp_pct, pakai_rem):
         else:
             pengali = 3
 
-        # C. Rem darurat MA50: jeda 4 hari bursa setelah beli saat harga < MA50
-        ma50 = r['MA50']
-        if pengali > 0 and pakai_rem and pd.notna(ma50) and close < float(ma50):
-            if jeda > 0:
-                pengali = 0
-                jeda -= 1
-            else:
-                jeda = 4
+        # C. Rem darurat MA50: jeda 5 hari bursa sejak pembelian terakhir
+        ma50_ok = pd.notna(r['MA50'])
+        ma50 = float(r['MA50']) if ma50_ok else None
+        if pengali > 0 and pakai_rem and ma50_ok and close < ma50 and hari_sejak_beli < 5:
+            pengali = 0
 
-        # D. Beli: 1 unit trading + (pengali - 1) unit hold
+        # D. Gerbang Reward:Risk
+        sl_baru = None
         if pengali > 0:
-            inv.append((1.0 / close, close * (1 + tp_pct / 100), 1.0))
+            if ma50_ok and close >= ma50:
+                sl_baru = ma50 * (1 - buffer_sl_pct / 100)
+                reward = close * tp
+            else:
+                sl_baru = close * (1 - tp / min_rr)
+                reward = min(close * tp, ma50 - close) if ma50_ok else close * tp
+            risiko = close - sl_baru
+            rr = reward / risiko if risiko > 0 else 0.0
+            if round(rr, 2) < min_rr:
+                pengali = 0
+
+        # E. Beli: 1 unit trading + (pengali - 1) unit hold
+        if pengali > 0:
+            inv.append((1.0 / close, close * (1 + tp), 1.0, sl_baru))
+            hari_sejak_beli = 0
             if pengali > 1:
                 modal_hold += pengali - 1
                 qty_hold += (pengali - 1) / close
 
-        seri_modal.append(sum(m for _, _, m in inv) + modal_hold)
+        seri_modal.append(sum(m for _, _, m, _ in inv) + modal_hold)
 
     close_akhir = float(d['Close'].iloc[-1])
-    floating = sum(q * close_akhir - m for q, _, m in inv) + (qty_hold * close_akhir - modal_hold)
+    floating = sum(q * close_akhir - m for q, _, m, _ in inv) + (qty_hold * close_akhir - modal_hold)
     return {
         'tahun': len(d) / 252,
         'n_tp': n_tp,
+        'n_sl': n_sl,
         'hari_tp': hari_tp,
         'profit_real': profit_real,
         'floating': floating,
@@ -503,7 +581,7 @@ else:
 
     # ================= TAB 1: BACKTEST =================
     with tab_bt:
-        hasil = backtest_strategi(data_sim, batas_hold, batas_beli_1x, batas_beli_2x, target_jual, rem_ma50_aktif)
+        hasil = backtest_strategi(data_sim, batas_hold, batas_beli_1x, batas_beli_2x, target_jual, rem_ma50_aktif, min_rr, buffer_sl)
         if hasil is None or hasil['tahun'] <= 0:
             st.info("Data belum cukup untuk backtest.")
         else:
@@ -512,13 +590,20 @@ else:
             net_pl = hasil['profit_real'] + hasil['floating']
             ret_net = net_pl / hasil['modal_rata2'] / thn * 100 if hasil['modal_rata2'] else 0.0
 
-            st.markdown(f"**Hasil backtest {ticker}** (target jual +{target_jual}%, Rem MA50: {'aktif' if rem_ma50_aktif else 'nonaktif'}, data {thn:.2f} tahun)")
+            st.markdown(f"**Hasil backtest {ticker}** (target jual +{target_jual}%, Rem MA50: {'aktif' if rem_ma50_aktif else 'nonaktif'}, R:R min {min_rr:.1f}x, data {thn:.2f} tahun)")
             b1, b2, b3, b4, b5 = st.columns(5)
             b1.metric("Take profit / tahun", f"{hasil['n_tp'] / thn:.1f}x")
             b2.metric("Profit terealisasi / tahun", f"{p_thn:+.2f} unit")
             b3.metric("Modal puncak", f"{hasil['modal_puncak']:.1f} unit")
             b4.metric("Floating P/L akhir", f"{hasil['floating']:+.2f} unit")
             b5.metric("Net return / modal rata-rata", f"{ret_net:+.1f}% / thn")
+
+            n_exit = hasil['n_tp'] + hasil['n_sl']
+            if n_exit:
+                st.caption(
+                    f"Take profit {hasil['n_tp']}x, kena stop loss {hasil['n_sl']}x. "
+                    f"Win rate {hasil['n_tp'] / n_exit * 100:.0f}% (impas di R:R {min_rr:.1f}:1 ≈ {100 / (1 + min_rr):.0f}%)."
+                )
 
             if ret_net < bunga_deposito:
                 st.warning(f"Net return backtest ({ret_net:+.1f}% per tahun) lebih kecil dari deposito ({bunga_deposito:.2f}%) pada saham dan periode ini.")
