@@ -12,9 +12,7 @@ import streamlit.components.v1 as components
 import yfinance as yf
 
 
-# =====================================================================
-# 1. LOGIKA INTI (SATU SUMBER KEBENARAN: dipakai dashboard, radar, & backtest)
-# =====================================================================
+# --- HELPER FRAKSI HARGA BEI (dipakai untuk membulatkan SL & harga beli maks) ---
 def fraksi_idx(harga):
     if harga < 200: return 1
     if harga < 500: return 2
@@ -31,94 +29,11 @@ def bulat_turun(x, tick):
     return math.floor(x / tick + 1e-9) * tick
 
 
-# Profil karakter saham: batas HOLD, batas BELI 1x, batas BELI 2x (semua % vs MA14), target jual (%)
-PROFIL_PRESET = {
-    "🚀 Volatil / Growth (Contoh: TSM)": dict(hold=3.0, b1=-2.0, b2=-6.0, tgt=10.0),
-    "🛡️ Defensif / Stabil (Contoh: WM)": dict(hold=2.0, b1=-1.5, b2=-3.0, tgt=7.0),
-    "⚠️ Downtrend / Bearish (Contoh: NKE)": dict(hold=2.0, b1=-2.0, b2=-6.0, tgt=5.0),
-    "⚙️ Kustom (Atur Manual)": dict(hold=3.0, b1=-2.0, b2=-6.0, tgt=5.0),
-}
-PROFIL_SIDEBAR_LABEL = "🎛️ Ikuti Pengaturan Sidebar"
-
-LABEL_RADAR = {
-    'HOLD': "TUNGGU (Di Atas Zona)",
-    'DISKON_KURANG': "TUNGGU (Diskon Kurang)",
-    'PISAU_JATUH': "TUNGGU (Pisau Jatuh)",
-    'REM': "TUNGGU (Rem MA50)",
-    'RR': "TUNGGU (R:R di bawah min)",
-    'BELI_1X': "BELI 1x",
-    'BELI_2X': "BELI 2x",
-    'BELI_3X': "BELI 3x",
-}
-
-
-def hitung_sinyal(harga, ma14, ma50, p, cfg, idr, rem_blokir=False):
-    """Keputusan beli untuk satu saham pada satu waktu.
-
-    p   : dict(hold, b1, b2, tgt)  -> zona beli & target jual dari profil saham
-    cfg : dict(min_rr, buffer_sl, diskon_min, pisau)
-    Urutan: HOLD -> filter downtrend (diskon kurang / pisau jatuh) -> rem MA50 -> gerbang R:R -> ukuran beli.
-    """
-    tp = p['tgt'] / 100
-    min_rr = cfg['min_rr']
-    persen14 = (harga - ma14) / ma14 * 100
-    persen50 = (harga - ma50) / ma50 * 100
-    uptrend = harga >= ma50
-
-    # --- Reward:Risk (unit Trading) ---
-    sl_mentah = ma50 * (1 - cfg['buffer_sl'] / 100) if uptrend else harga * (1 - tp / min_rr)
-    sl = bulat_naik(sl_mentah, fraksi_idx(sl_mentah) if idr else 0.01)
-    if uptrend:
-        reward = harga * tp
-        pmax_mentah = min_rr * sl / max(min_rr - tp, 1e-6)
-    else:
-        reward = min(harga * tp, ma50 - harga)          # target terhalang MA50
-        pmax_mentah = ma50 / (1 + tp)
-    pmax = bulat_turun(pmax_mentah, fraksi_idx(pmax_mentah) if idr else 0.01)
-    risiko = harga - sl
-    rr = max(reward, 0) / risiko if risiko > 0 else 0.0
-    rr_lolos = round(rr, 2) >= min_rr
-    sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
-
-    # --- Keputusan ---
-    if persen14 > p['hold']:
-        kode = 'HOLD'
-    elif (not uptrend) and persen14 > -cfg['diskon_min']:
-        kode = 'DISKON_KURANG'
-    elif (not uptrend) and persen14 < -cfg['pisau']:
-        kode = 'PISAU_JATUH'
-    elif rem_blokir:
-        kode = 'REM'
-    elif not rr_lolos:
-        kode = 'RR'
-    elif persen14 >= p['b1']:
-        kode = 'BELI_1X'
-    elif persen14 > p['b2']:
-        kode = 'BELI_2X'
-    else:
-        kode = 'BELI_3X'
-
-    return {
-        'kode': kode,
-        'pengali': {'BELI_1X': 1, 'BELI_2X': 2, 'BELI_3X': 3}.get(kode, 0),
-        'uptrend': uptrend,
-        'persen14': persen14,
-        'persen50': persen50,
-        'sl': sl,
-        'pmax': pmax,
-        'sl_di_pmax': sl_di_pmax,
-        'rr': rr,
-        'rr_lolos': rr_lolos,
-        'risiko': risiko,
-        'tp': tp,
-    }
-
-
 # Konfigurasi Halaman Web
 st.set_page_config(page_title="Asisten Trading MA14 & Non-LIFO Pro", page_icon="📈", layout="wide")
 st.title("📈 Asisten Trading Harian")
 st.markdown("**by Doyahudin**")
-st.caption("Dashboard pengambilan keputusan Beli (Akumulasi) & Jual (Non-LIFO) berbasis karakter saham, radar watchlist, kunci Reward:Risk, auto-refresh live, alarm suara, & fraksi 7 desimal.")
+st.caption("Dashboard pengambilan keputusan Beli (Akumulasi) & Jual (Non-LIFO) berbasis karakter saham, auto-refresh live, alarm suara, & fraksi 7 desimal.")
 
 
 # --- FUNGSI PEMUTAR SUARA NOTIFIKASI (WEB AUDIO API) ---
@@ -160,9 +75,7 @@ def bunyikan_alarm_cuan():
     components.html(html_audio, height=0, width=0)
 
 
-# =====================================================================
-# 2. PANEL PENGATURAN DI SIDEBAR KIRI
-# =====================================================================
+# --- PANEL PENGATURAN DI SIDEBAR KIRI ---
 st.sidebar.header("⚙️ Pengaturan Strategi")
 ticker = st.sidebar.text_input("Kode Saham (Yahoo Finance)", value="TSM").upper().strip()
 periode = st.sidebar.selectbox("Periode Data Historis", ["6mo", "1y", "2y", "5y"], index=1)
@@ -171,11 +84,23 @@ periode = st.sidebar.selectbox("Periode Data Historis", ["6mo", "1y", "2y", "5y"
 st.sidebar.subheader("🎯 Profil Karakter Saham")
 profil_saham = st.sidebar.selectbox(
     "Pilih Tipe Saham (Otomatis Set Target & Batas):",
-    list(PROFIL_PRESET.keys()),
+    [
+        "🚀 Volatil / Growth (Contoh: TSM)",
+        "🛡️ Defensif / Stabil (Contoh: WM)",
+        "⚠️ Downtrend / Bearish (Contoh: NKE)",
+        "⚙️ Kustom (Atur Manual)"
+    ],
     index=0
 )
-_def = PROFIL_PRESET[profil_saham]
-def_hold, def_b1, def_b2, def_tgt = _def['hold'], _def['b1'], _def['b2'], _def['tgt']
+
+if "Volatil" in profil_saham:
+    def_hold, def_b1, def_b2, def_tgt = 3.0, -2.0, -6.0, 10.0
+elif "Defensif" in profil_saham:
+    def_hold, def_b1, def_b2, def_tgt = 2.0, -1.5, -3.0, 7.0
+elif "Downtrend" in profil_saham:
+    def_hold, def_b1, def_b2, def_tgt = 2.0, -2.0, -6.0, 5.0
+else:
+    def_hold, def_b1, def_b2, def_tgt = 3.0, -2.0, -6.0, 5.0
 
 # key per profil: angka otomatis ter-reset ke default saat profil diganti
 with st.sidebar.expander("🔧 Rincian Angka Batas & Target", expanded=("Kustom" in profil_saham)):
@@ -186,17 +111,9 @@ with st.sidebar.expander("🔧 Rincian Angka Batas & Target", expanded=("Kustom"
 
 rem_ma50_aktif = st.sidebar.checkbox("🛑 Aktifkan Rem Darurat MA50 (Jeda 5 Hari jika < MA50)", value=True)
 
-st.sidebar.subheader("⚖️ Filter Risiko")
+st.sidebar.subheader("⚖️ Kunci Reward:Risk")
 min_rr = st.sidebar.number_input("Min Reward:Risk (x)", min_value=1.0, value=2.0, step=0.5)
 buffer_sl = st.sidebar.number_input("Buffer SL di bawah MA50 (%) — uptrend", min_value=0.0, value=1.0, step=0.5)
-diskon_min_downtrend = st.sidebar.number_input(
-    "Downtrend: diskon minimum vs MA14 (%)", min_value=0.0, value=2.0, step=0.5,
-    help="Saham di bawah MA50 hanya boleh dibeli jika harganya sudah sekian persen di bawah MA14."
-)
-batas_pisau_jatuh = st.sidebar.number_input(
-    "Downtrend: batas pisau jatuh (% di bawah MA14)", min_value=1.0, value=8.0, step=0.5,
-    help="Saham downtrend yang jatuh lebih dalam dari ini dianggap pisau jatuh dan tidak dibeli."
-)
 
 st.sidebar.divider()
 auto_refresh = st.sidebar.checkbox("🔄 Auto-Refresh Live (60 Detik)", value=True)
@@ -215,18 +132,8 @@ if not (batas_hold > batas_beli_1x > batas_beli_2x):
     st.error("Urutan ambang batas harus: HOLD > BELI 1x > BELI 2x.")
     st.stop()
 
-if batas_pisau_jatuh <= diskon_min_downtrend:
-    st.error("Batas pisau jatuh harus lebih besar dari diskon minimum downtrend.")
-    st.stop()
 
-# Parameter aktif (dipakai semua bagian aplikasi)
-param_aktif = dict(hold=batas_hold, b1=batas_beli_1x, b2=batas_beli_2x, tgt=target_jual)
-cfg = dict(min_rr=min_rr, buffer_sl=buffer_sl, diskon_min=diskon_min_downtrend, pisau=batas_pisau_jatuh)
-
-
-# =====================================================================
-# 3. FUNGSI AMBIL DATA
-# =====================================================================
+# --- FUNGSI AMBIL DATA ---
 @st.cache_data(ttl=300)
 def ambil_data(kode, period):
     try:
@@ -307,14 +214,26 @@ def ambil_profil_perusahaan(kode):
     return (nama or kode), sektor, industri, mata_uang
 
 
-def siapkan_data(kode, period):
-    """Data harian + harga live + MA14/MA50. Dipakai dashboard DAN radar supaya angkanya identik."""
-    data = ambil_data(kode, period).copy()
+# Inisialisasi Session State Portofolio
+kolom_porto = ['Ticker', 'Tanggal_Beli', 'Harga_Beli', 'Jumlah_Unit']
+if 'portofolio_aktif' not in st.session_state:
+    st.session_state.portofolio_aktif = pd.DataFrame(columns=kolom_porto)
+
+
+# --- BAGIAN UTAMA DENGAN AUTO-REFRESH ---
+@st.fragment(run_every=interval_refresh)
+def tampilkan_dashboard_live():
+    data = ambil_data(ticker, periode).copy()
+
     if data.empty or len(data) < 50:
-        return None
+        st.error(f"Data untuk kode saham '{ticker}' tidak ditemukan atau kurang dari 50 hari bursa (diperlukan untuk MA50).")
+        return
+
+    nama_perusahaan, sektor_perusahaan, industri_perusahaan, mata_uang = ambil_profil_perusahaan(ticker)
+    simbol_uang = "Rp " if mata_uang == "IDR" else f"{mata_uang} "
 
     close_historis = float(data['Close'].iloc[-1])
-    harga_terakhir, waktu_live_wib, tanggal_bursa, is_live = ambil_harga_live(kode, close_historis)
+    harga_terakhir, waktu_live_wib, tanggal_bursa, is_live = ambil_harga_live(ticker, close_historis)
 
     # Sinkronisasi baris sesi berjalan agar MA14 & MA50 memakai harga terkini
     if is_live:
@@ -326,155 +245,11 @@ def siapkan_data(kode, period):
             baris_hari_ini = pd.DataFrame({'Close': [harga_terakhir]}, index=[tgl_live])
             data = pd.concat([data, baris_hari_ini])
 
+    # Hitung MA14, MA50 & Persentase
     data['MA14'] = data['Close'].rolling(window=14).mean()
     data['MA50'] = data['Close'].rolling(window=50).mean()
     data['Persen_vs_MA14'] = ((data['Close'] - data['MA14']) / data['MA14']) * 100
     data['Persen_vs_MA50'] = ((data['Close'] - data['MA50']) / data['MA50']) * 100
-
-    return {
-        'data': data,
-        'harga': harga_terakhir,
-        'waktu_live_wib': waktu_live_wib,
-        'tanggal_bursa': tanggal_bursa,
-        'is_live': is_live,
-    }
-
-
-# Inisialisasi Session State Portofolio
-kolom_porto = ['Ticker', 'Tanggal_Beli', 'Harga_Beli', 'Jumlah_Unit']
-if 'portofolio_aktif' not in st.session_state:
-    st.session_state.portofolio_aktif = pd.DataFrame(columns=kolom_porto)
-
-
-def cek_rem(kode, di_bawah_ma50, tanggal_bursa):
-    """Rem Darurat MA50: jeda 5 hari bursa (~7 hari kalender) sejak pembelian terakhir.
-    Hasil: (sedang_jeda, tanggal_beli_terakhir, sisa_hari)."""
-    if not (rem_ma50_aktif and di_bawah_ma50):
-        return False, None, 0
-    df_k = st.session_state.portofolio_aktif
-    df_k = df_k[df_k['Ticker'] == kode]
-    if df_k.empty:
-        return False, None, 0
-    tgl_beli_terakhir = pd.to_datetime(df_k['Tanggal_Beli']).max().date()
-    hari_ini = tanggal_bursa or datetime.now(pytz.timezone('Asia/Jakarta')).date()
-    selisih_hari = (hari_ini - tgl_beli_terakhir).days
-    if selisih_hari < 7:
-        return True, tgl_beli_terakhir, 7 - selisih_hari
-    return False, tgl_beli_terakhir, 0
-
-
-# =====================================================================
-# 4. RADAR SINYAL BELI (WATCHLIST)
-# =====================================================================
-DAFTAR_PROFIL_RADAR = [k for k in PROFIL_PRESET.keys() if "Kustom" not in k] + [PROFIL_SIDEBAR_LABEL]
-V, D = "🚀 Volatil / Growth (Contoh: TSM)", "🛡️ Defensif / Stabil (Contoh: WM)"
-WATCHLIST_DEFAULT = pd.DataFrame({
-    'Kode (Yahoo)': ['TLKM.JK', 'ADRO.JK', 'BRIS.JK', 'SIDO.JK', 'TSM', 'NVO', 'WM', 'SPSK'],
-    'Profil': [D, V, V, D, V, D, D, D],
-})
-
-st.divider()
-with st.expander("📡 Radar Sinyal Beli (Watchlist)", expanded=True):
-    st.caption(
-        "Aturan dan angkanya sama persis dengan dashboard di bawah. Pakai kode Yahoo Finance "
-        "(saham BEI diakhiri .JK). Tabel bisa diedit: ubah kode atau profil, tambah baris dengan tombol + di bawah tabel."
-    )
-    wl_edit = st.data_editor(
-        WATCHLIST_DEFAULT,
-        num_rows="dynamic",
-        use_container_width=True,
-        hide_index=True,
-        key="radar_editor",
-        column_config={
-            'Kode (Yahoo)': st.column_config.TextColumn("Kode (Yahoo)", help="Contoh: TLKM.JK, TSM"),
-            'Profil': st.column_config.SelectboxColumn("Profil", options=DAFTAR_PROFIL_RADAR, required=True),
-        },
-    )
-    st.session_state['radar_wl_aktif'] = wl_edit
-
-
-@st.fragment(run_every=interval_refresh)
-def tampilkan_radar():
-    wl = st.session_state.get('radar_wl_aktif')
-    if wl is None or wl.empty:
-        st.info("Watchlist kosong. Tambahkan kode saham pada tabel di atas.")
-        return
-
-    baris, gagal = [], []
-    for _, row in wl.iterrows():
-        kode = str(row.get('Kode (Yahoo)') or '').upper().strip()
-        if not kode or kode == 'NONE':
-            continue
-        nama_profil = row.get('Profil')
-        p = PROFIL_PRESET.get(nama_profil, param_aktif) if nama_profil != PROFIL_SIDEBAR_LABEL else param_aktif
-
-        s = siapkan_data(kode, "6mo")
-        if s is None:
-            gagal.append(kode)
-            continue
-        d = s['data']
-        harga = s['harga']
-        ma14, ma50 = float(d['MA14'].iloc[-1]), float(d['MA50'].iloc[-1])
-        if np.isnan(ma14) or np.isnan(ma50):
-            gagal.append(kode)
-            continue
-
-        idr_k = kode.endswith(".JK")
-        jeda, _, _ = cek_rem(kode, harga < ma50, s['tanggal_bursa'])
-        sg = hitung_sinyal(harga, ma14, ma50, p, cfg, idr_k, rem_blokir=jeda)
-        sym = "Rp " if idr_k else "$"
-        dec = 0 if idr_k else 2
-        baris.append({
-            'Kode': kode,
-            'Profil': (nama_profil or '').split(' (')[0] if nama_profil != PROFIL_SIDEBAR_LABEL else "Sidebar",
-            'Harga': f"{sym}{harga:,.{dec}f}",
-            'MA14': f"{sym}{ma14:,.{dec}f}",
-            'MA50': f"{sym}{ma50:,.{dec}f}",
-            'vs MA14': f"{sg['persen14']:+.2f}%",
-            'Tren': "UPTREND" if sg['uptrend'] else "DOWNTREND",
-            'Sinyal': LABEL_RADAR[sg['kode']],
-            'SL': f"{sym}{sg['sl']:,.{dec}f}",
-            'Harga Beli Maks': f"{sym}{sg['pmax']:,.{dec}f}",
-            'R:R': f"{sg['rr']:.2f}x",
-        })
-
-    if baris:
-        df_radar = pd.DataFrame(baris)
-
-        def warnai(r):
-            warna = '#C6EFCE' if r['Sinyal'].startswith('BELI') else '#FFC7CE'
-            return [f'background-color: {warna}; color: #1a1a1a; font-weight: 600' if c == 'Sinyal' else '' for c in r.index]
-
-        st.dataframe(df_radar.style.apply(warnai, axis=1), use_container_width=True, hide_index=True)
-        jam = datetime.now(pytz.timezone('Asia/Jakarta')).strftime('%H:%M:%S')
-        st.caption(f"Diperbarui {jam} WIB. Harga live mengikuti Yahoo Finance dan bisa tertunda.")
-    if gagal:
-        st.warning(f"Data tidak tersedia atau kurang dari 50 hari bursa untuk: {', '.join(gagal)}")
-
-
-tampilkan_radar()
-
-
-# =====================================================================
-# 5. DASHBOARD SAHAM TERPILIH (AUTO-REFRESH)
-# =====================================================================
-@st.fragment(run_every=interval_refresh)
-def tampilkan_dashboard_live():
-    s_data = siapkan_data(ticker, periode)
-
-    if s_data is None:
-        st.error(f"Data untuk kode saham '{ticker}' tidak ditemukan atau kurang dari 50 hari bursa (diperlukan untuk MA50).")
-        return
-
-    data = s_data['data']
-    harga_terakhir = s_data['harga']
-    waktu_live_wib = s_data['waktu_live_wib']
-    tanggal_bursa = s_data['tanggal_bursa']
-    is_live = s_data['is_live']
-
-    nama_perusahaan, sektor_perusahaan, industri_perusahaan, mata_uang = ambil_profil_perusahaan(ticker)
-    simbol_uang = "Rp " if mata_uang == "IDR" else f"{mata_uang} "
-    idr = (mata_uang == "IDR")
 
     ma14_terakhir = float(data['MA14'].iloc[-1])
     ma50_terakhir = float(data['MA50'].iloc[-1])
@@ -494,34 +269,32 @@ def tampilkan_dashboard_live():
         tgl_tampil = data.index[-1].strftime('%d %B %Y')
         label_harga = "Harga Terakhir (Close)"
 
-    # Portofolio emiten ini (dipakai Rem MA50 dan monitor di bawah)
-    df_porto = st.session_state.portofolio_aktif[
-        st.session_state.portofolio_aktif['Ticker'] == ticker
-    ].copy()
-
-    di_bawah_ma50 = harga_terakhir < ma50_terakhir
-    sedang_jeda_rem, tgl_beli_terakhir, sisa_hari = cek_rem(ticker, di_bawah_ma50, tanggal_bursa)
-    info_jeda_teks = ""
-    if sedang_jeda_rem:
-        info_jeda_teks = (
-            f"🛑 **REM DARURAT MA50 AKTIF:** Harga di bawah MA50 ({persen_ma50:+.2f}%) dan pembelian terakhir "
-            f"baru pada {tgl_beli_terakhir}. Tunggu {sisa_hari} hari lagi sebelum membeli kembali."
-        )
-
-    # --- SATU FUNGSI SINYAL UNTUK SEMUA KEPUTUSAN ---
-    sg = hitung_sinyal(harga_terakhir, ma14_terakhir, ma50_terakhir, param_aktif, cfg, idr, rem_blokir=sedang_jeda_rem)
-    kode_sinyal = sg['kode']
-
     # --- TAMPILAN KEPUTUSAN HARI INI ---
     st.subheader(f"🔔 Rekomendasi Aksi ({tgl_tampil}) — {nama_perusahaan} ({ticker})")
     info_sektor_teks = f"🏢 **Sektor:** {sektor_perusahaan}"
     if industri_perusahaan:
         info_sektor_teks += f" | **Industri:** {industri_perusahaan}"
     info_sektor_teks += f" | **Profil Aktif:** {profil_saham} (Target +{target_jual}%)"
-    info_sektor_teks += f" | **Tren:** {'UPTREND (≥ MA50)' if sg['uptrend'] else 'DOWNTREND (< MA50)'}"
     st.markdown(info_sektor_teks)
 
     target_harga_baru = harga_terakhir * (1 + target_jual / 100)
+
+    # --- KUNCI REWARD:RISK (berlaku untuk unit Trading, bukan unit Hold) ---
+    tp = target_jual / 100
+    uptrend = harga_terakhir >= ma50_terakhir
+    idr = (mata_uang == "IDR")
+    sl_mentah = ma50_terakhir * (1 - buffer_sl / 100) if uptrend else harga_terakhir * (1 - tp / min_rr)
+    sl = bulat_naik(sl_mentah, fraksi_idx(sl_mentah) if idr else 0.01)
+    if uptrend:
+        reward = harga_terakhir * tp
+        pmax_mentah = min_rr * sl / (min_rr - tp)
+    else:
+        reward = min(harga_terakhir * tp, ma50_terakhir - harga_terakhir)  # target terhalang MA50
+        pmax_mentah = ma50_terakhir / (1 + tp)
+    pmax = bulat_turun(pmax_mentah, fraksi_idx(pmax_mentah) if idr else 0.01)
+    risiko = harga_terakhir - sl
+    rr_aktual = max(reward, 0) / risiko if risiko > 0 else 0.0
+    rr_lolos = round(rr_aktual, 2) >= min_rr
 
     col1, col2, col3, col4 = st.columns(4)
     col1.metric(label_harga, f"{simbol_uang}{harga_terakhir:,.2f}")
@@ -529,28 +302,46 @@ def tampilkan_dashboard_live():
     col3.metric("Garis MA50 (Tren)", f"{simbol_uang}{ma50_terakhir:,.2f}", f"{persen_ma50:+.2f}% vs MA50")
     col4.metric("Target Jual Unit Baru", f"{simbol_uang}{target_harga_baru:,.2f}", f"+{target_jual:.1f}%")
 
-    r1, r2, r3, r4 = st.columns(4)
-    r1.metric("SL jika beli sekarang", f"{simbol_uang}{sg['sl']:,.2f}", f"-{sg['risiko'] / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
-    r2.metric("Harga Beli Maks (R:R)", f"{simbol_uang}{sg['pmax']:,.2f}")
-    r3.metric("SL jika beli di harga maks", f"{simbol_uang}{sg['sl_di_pmax']:,.2f}", f"-{(sg['pmax'] - sg['sl_di_pmax']) / sg['pmax'] * 100:.2f}% dari harga" if sg['pmax'] else None, delta_color="off")
-    r4.metric("R:R Aktual (harga sekarang)", f"{sg['rr']:.2f}x", "Lolos" if sg['rr_lolos'] else f"Di bawah {min_rr:.1f}x",
-              delta_color="normal" if sg['rr_lolos'] else "inverse")
+    sl_di_pmax = sl if uptrend else bulat_naik(pmax * (1 - tp / min_rr), fraksi_idx(pmax) if idr else 0.01)
 
-    if kode_sinyal == 'HOLD':
+    r1, r2, r3, r4 = st.columns(4)
+    r1.metric("SL jika beli sekarang", f"{simbol_uang}{sl:,.2f}", f"-{risiko / harga_terakhir * 100:.2f}% dari harga", delta_color="off")
+    r2.metric("Harga Beli Maks (R:R)", f"{simbol_uang}{pmax:,.2f}")
+    r3.metric("SL jika beli di harga maks", f"{simbol_uang}{sl_di_pmax:,.2f}", f"-{(pmax - sl_di_pmax) / pmax * 100:.2f}% dari harga", delta_color="off")
+    r4.metric("R:R Aktual (harga sekarang)", f"{rr_aktual:.2f}x", "Lolos" if rr_lolos else f"Di bawah {min_rr:.1f}x",
+              delta_color="normal" if rr_lolos else "inverse")
+
+    # Portofolio emiten ini (dipakai Rem MA50 dan monitor di bawah)
+    df_porto = st.session_state.portofolio_aktif[
+        st.session_state.portofolio_aktif['Ticker'] == ticker
+    ].copy()
+
+    # Rem Darurat MA50: jeda 5 hari bursa (~7 hari kalender) sejak pembelian terakhir
+    di_bawah_ma50 = harga_terakhir < ma50_terakhir
+    sedang_jeda_rem = False
+    info_jeda_teks = ""
+    if rem_ma50_aktif and di_bawah_ma50 and not df_porto.empty:
+        tgl_beli_terakhir = pd.to_datetime(df_porto['Tanggal_Beli']).max().date()
+        hari_ini = tanggal_bursa or datetime.now(pytz.timezone('Asia/Jakarta')).date()
+        selisih_hari = (hari_ini - tgl_beli_terakhir).days
+        if selisih_hari < 7:
+            sedang_jeda_rem = True
+            info_jeda_teks = (
+                f"🛑 **REM DARURAT MA50 AKTIF:** Harga di bawah MA50 ({persen_ma50:+.2f}%) dan pembelian terakhir "
+                f"baru pada {tgl_beli_terakhir}. Tunggu {7 - selisih_hari} hari lagi sebelum membeli kembali."
+            )
+
+    if persen_terakhir > batas_hold:
         st.warning(f"⏸️ **KEPUTUSAN BELI: HOLD (Jangan Beli)** — Harga di atas {batas_hold:+}% dari MA14. Tunggu koreksi atau fokus cek target jual.")
-    elif kode_sinyal == 'DISKON_KURANG':
-        st.warning(f"📉 **KEPUTUSAN BELI: TUNGGU (Diskon Kurang)** — Saham downtrend (di bawah MA50). Beli hanya jika harga sudah minimal −{diskon_min_downtrend:g}% dari MA14, sekarang {persen_terakhir:+.2f}%.")
-    elif kode_sinyal == 'PISAU_JATUH':
-        st.error(f"🔪 **KEPUTUSAN BELI: TUNGGU (Pisau Jatuh)** — Harga {persen_terakhir:+.2f}% dari MA14, lebih dalam dari batas −{batas_pisau_jatuh:g}% pada saham downtrend. Tunggu harga stabil dulu.")
-    elif kode_sinyal == 'REM':
+    elif sedang_jeda_rem:
         st.error(info_jeda_teks)
-    elif kode_sinyal == 'RR':
-        st.warning(f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {sg['rr']:.2f}x < {min_rr:.1f}x)** — Beli sekarang SL-nya {simbol_uang}{sg['sl']:,.2f}, belum memenuhi R:R. Tunggu harga turun ke **{simbol_uang}{sg['pmax']:,.2f}** atau lebih rendah (SL di sana {simbol_uang}{sg['sl_di_pmax']:,.2f}).")
+    elif not rr_lolos:
+        st.warning(f"⚖️ **KEPUTUSAN BELI: TUNGGU (R:R {rr_aktual:.2f}x < {min_rr:.1f}x)** — Beli sekarang SL-nya {simbol_uang}{sl:,.2f}, belum memenuhi R:R. Tunggu harga turun ke **{simbol_uang}{pmax:,.2f}** atau lebih rendah (SL di sana {simbol_uang}{sl_di_pmax:,.2f}).")
     else:
         catatan_ma50 = " (Catatan: Harga < MA50, maksimal 1x per minggu)" if (rem_ma50_aktif and di_bawah_ma50) else ""
-        if kode_sinyal == 'BELI_1X':
+        if persen_terakhir >= batas_beli_1x:
             st.info(f"🟢 **KEPUTUSAN BELI: BELI 1x (1 Unit Trading)** — Zona normal ({batas_beli_1x:+}% s/d {batas_hold:+}%). Target jual: **{simbol_uang}{target_harga_baru:,.2f}** (+{target_jual}%).{catatan_ma50}")
-        elif kode_sinyal == 'BELI_2X':
+        elif persen_terakhir > batas_beli_2x:
             st.success(f"🔥 **KEPUTUSAN BELI: BELI 2x (1 Hold + 1 Unit Trading)** — Diskon sedang. Target jual unit trading: **{simbol_uang}{target_harga_baru:,.2f}**.{catatan_ma50}")
         else:
             st.success(f"💎 **KEPUTUSAN BELI: BELI 3x (2 Hold + 1 Unit Trading)** — Diskon dalam (<= {batas_beli_2x}%). Target jual unit trading: **{simbol_uang}{target_harga_baru:,.2f}**.{catatan_ma50}")
@@ -646,9 +437,7 @@ def tampilkan_dashboard_live():
 # Jalankan bagian yang auto-refresh
 tampilkan_dashboard_live()
 
-# =====================================================================
-# 6. SIMULASI MODAL (SINKRON DENGAN SAHAM TERPILIH)
-# =====================================================================
+# --- SIMULASI MODAL (SINKRON DENGAN SAHAM TERPILIH) ---
 st.divider()
 st.subheader(f"🧮 Simulasi Modal — {ticker}")
 
@@ -666,19 +455,19 @@ def ambil_kurs_ke_idr(mata_uang):
         return None
 
 
-def backtest_strategi(df, p, cfg_bt, idr, pakai_rem):
-    """Backtest memakai fungsi hitung_sinyal yang sama dengan dashboard & radar.
-    Satuan: 1 unit = 1.0 mata uang saham. Trading keluar di stop loss (dicek lebih dulu)
-    atau target profit (cek harga High); Hold disimpan sampai akhir.
-    Hari tanpa MA50 (50 hari pertama) dilewati."""
+def backtest_strategi(df, hold_pct, b1_pct, b2_pct, tp_pct, pakai_rem, min_rr=2.0, buffer_sl_pct=1.0):
+    """Backtest strategi dashboard. Satuan: 1 unit = 1.0 mata uang saham.
+    Trading keluar di stop loss (dicek lebih dulu) atau target profit (cek harga High);
+    Hold disimpan sampai akhir."""
     d = df[['Open', 'High', 'Low', 'Close']].copy()
     d['MA14'] = d['Close'].rolling(14).mean()
     d['MA50'] = d['Close'].rolling(50).mean()
-    d = d.dropna(subset=['MA14', 'MA50'])
+    d['P'] = (d['Close'] - d['MA14']) / d['MA14'] * 100
+    d = d.dropna(subset=['MA14'])
     if d.empty:
         return None
 
-    tp = p['tgt'] / 100
+    tp = tp_pct / 100
     inv = []                       # unit trading aktif: (qty, target, modal, stop_loss)
     modal_hold, qty_hold = 0.0, 0.0
     profit_real, n_tp, n_sl, hari_tp = 0.0, 0, 0, 0
@@ -687,7 +476,7 @@ def backtest_strategi(df, p, cfg_bt, idr, pakai_rem):
 
     for _, r in d.iterrows():
         open_, high, low = float(r['Open']), float(r['High']), float(r['Low'])
-        close, ma14, ma50 = float(r['Close']), float(r['MA14']), float(r['MA50'])
+        close, p = float(r['Close']), float(r['P'])
         hari_sejak_beli += 1
 
         # A. Exit unit trading: stop loss dicek lebih dulu, lalu take profit
@@ -705,14 +494,39 @@ def backtest_strategi(df, p, cfg_bt, idr, pakai_rem):
         inv = sisa
         hari_tp += int(tp_hari)
 
-        # B. Sinyal beli (fungsi yang sama dengan dashboard); rem MA50 = jeda 5 hari bursa
-        rem_blokir = bool(pakai_rem and close < ma50 and hari_sejak_beli < 5)
-        sg = hitung_sinyal(close, ma14, ma50, p, cfg_bt, idr, rem_blokir=rem_blokir)
-        pengali = sg['pengali']
+        # B. Zona beli
+        if p > hold_pct:
+            pengali = 0
+        elif p >= b1_pct:
+            pengali = 1
+        elif p > b2_pct:
+            pengali = 2
+        else:
+            pengali = 3
 
-        # C. Beli: 1 unit trading + (pengali - 1) unit hold
+        # C. Rem darurat MA50: jeda 5 hari bursa sejak pembelian terakhir
+        ma50_ok = pd.notna(r['MA50'])
+        ma50 = float(r['MA50']) if ma50_ok else None
+        if pengali > 0 and pakai_rem and ma50_ok and close < ma50 and hari_sejak_beli < 5:
+            pengali = 0
+
+        # D. Gerbang Reward:Risk
+        sl_baru = None
         if pengali > 0:
-            inv.append((1.0 / close, close * (1 + tp), 1.0, sg['sl']))
+            if ma50_ok and close >= ma50:
+                sl_baru = ma50 * (1 - buffer_sl_pct / 100)
+                reward = close * tp
+            else:
+                sl_baru = close * (1 - tp / min_rr)
+                reward = min(close * tp, ma50 - close) if ma50_ok else close * tp
+            risiko = close - sl_baru
+            rr = reward / risiko if risiko > 0 else 0.0
+            if round(rr, 2) < min_rr:
+                pengali = 0
+
+        # E. Beli: 1 unit trading + (pengali - 1) unit hold
+        if pengali > 0:
+            inv.append((1.0 / close, close * (1 + tp), 1.0, sl_baru))
             hari_sejak_beli = 0
             if pengali > 1:
                 modal_hold += pengali - 1
@@ -770,7 +584,7 @@ else:
 
     # ================= TAB 1: BACKTEST =================
     with tab_bt:
-        hasil = backtest_strategi(data_sim, param_aktif, cfg, is_idr, rem_ma50_aktif)
+        hasil = backtest_strategi(data_sim, batas_hold, batas_beli_1x, batas_beli_2x, target_jual, rem_ma50_aktif, min_rr, buffer_sl)
         if hasil is None or hasil['tahun'] <= 0:
             st.info("Data belum cukup untuk backtest.")
         else:
@@ -779,7 +593,7 @@ else:
             net_pl = hasil['profit_real'] + hasil['floating']
             ret_net = net_pl / hasil['modal_rata2'] / thn * 100 if hasil['modal_rata2'] else 0.0
 
-            st.markdown(f"**Hasil backtest {ticker}** (target jual +{target_jual}%, Rem MA50: {'aktif' if rem_ma50_aktif else 'nonaktif'}, R:R min {min_rr:.1f}x, pisau jatuh −{batas_pisau_jatuh:g}%, data {thn:.2f} tahun setelah 50 hari pemanasan MA50)")
+            st.markdown(f"**Hasil backtest {ticker}** (target jual +{target_jual}%, Rem MA50: {'aktif' if rem_ma50_aktif else 'nonaktif'}, R:R min {min_rr:.1f}x, data {thn:.2f} tahun)")
             b1, b2, b3, b4, b5 = st.columns(5)
             b1.metric("Take profit / tahun", f"{hasil['n_tp'] / thn:.1f}x")
             b2.metric("Profit terealisasi / tahun", f"{p_thn:+.2f} unit")
@@ -892,9 +706,7 @@ else:
         st.dataframe(df_sim.style.format("Rp {:,.0f}"), use_container_width=True)
         st.caption("Skenario hitungan sederhana tanpa fee, pajak, dan kurs. Bukan jaminan hasil, bukan nasihat keuangan.")
 
-# =====================================================================
-# 7. INPUT & MANAJEMEN PORTOFOLIO
-# =====================================================================
+# --- INPUT & MANAJEMEN PORTOFOLIO ---
 st.divider()
 st.subheader(f"📝 Kelola Catatan Portofolio ({ticker})")
 
