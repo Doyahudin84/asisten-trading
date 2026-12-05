@@ -8,7 +8,7 @@ st.title("Sinyal Mingguan Tabungan Saham")
 # ======================= PENGATURAN PASAR =======================
 MARKETS = {
     "Saham Indonesia (BEI)": dict(code="ID", suffix=".JK", cur="Rp", base=1_000_000.0, base_step=100_000.0,
-                                  buy_fee=0.15, unit_size=100, default="KLBF, SIDO, TLKM, POWR"),
+                                  buy_fee=0.15, unit_size=100, default="KLBF,BRIS, SIDO, PGAS, POWR"),
     "Saham AS":              dict(code="US", suffix="", cur="USD", base=100.0, base_step=10.0,
                                   buy_fee=0.30, unit_size=1, default="TSM, WM, SPSK, PWR"),
 }
