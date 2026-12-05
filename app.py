@@ -97,7 +97,19 @@ def compute(t):
     last = d.iloc[-1]
     px = float(last.Close)
     chg = (px / float(d.Close.iloc[-1 - EVERY]) - 1) * 100
-
+    
+    # --- posisi tren ---
+    slope_n = 10                                            # lihat kemiringan MA lambat 10 hari terakhir
+    ma_s_now = float(last.ma_s)
+    slope = (ma_s_now / float(d.ma_s.iloc[-1 - slope_n]) - 1) * 100
+    if px > ma_s_now and last.ma_f > ma_s_now and slope > 0.3:
+        tren = "NAIK"
+    elif px < ma_s_now and last.ma_f < ma_s_now and slope < -0.3:
+        tren = "TURUN"
+    else:
+        tren = "SIDEWAYS"
+    tren = f"{tren} (MA{MAS} {slope:+.1f}%)"
+    
     if chg > UP:
         n_hold, n_trade, sinyal = 0, 0, f"TUNGGU (naik > +{UP:g}%)"
     elif chg >= D1:
@@ -138,6 +150,7 @@ def compute(t):
         "harga": fp(px),
         f"MA{MAF}": fp(last.ma_f),
         f"MA{MAS}": fp(last.ma_s),
+        "tren": tren,
         f"chg_{EVERY}hr_%": f"{chg:.1f}",
         "rem": "AKTIF" if brake else "off",
         "alasan_rem": alasan,
@@ -158,6 +171,9 @@ def warna(df):
         else:                       s.loc["SINYAL", c] = "background-color:#8d6e00;color:white;font-weight:bold"
         if str(df.loc["rem", c]) == "AKTIF":
             s.loc["rem", c] = "color:#ff5252;font-weight:bold"
+        t = str(df.loc["tren", c])
+        if t.startswith("NAIK"):     s.loc["tren", c] = "color:#2e7d32;font-weight:bold"
+        elif t.startswith("TURUN"):  s.loc["tren", c] = "color:#c62828;font-weight:bold"
     return s
 
 # ======================= TAMPILAN =======================
