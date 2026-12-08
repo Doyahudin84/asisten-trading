@@ -2,7 +2,7 @@ import math
 import numpy as np, pandas as pd, yfinance as yf
 import streamlit as st
 
-st.set_page_config(page_title="Sinyal Tabungan Saham", layout="wide")
+
 st.title("Sinyal Mingguan Tabungan Saham")
 
 # ======================= PENGATURAN PASAR =======================
