@@ -65,7 +65,7 @@ def get_live_prices(tickers):
 # 3. SIDEBAR & KONTROL INTERAKTIF
 # ==========================================
 st.sidebar.header("⚙️ Pengaturan Screener & Modal")
-total_capital = st.sidebar.number_input("Total Modal Investasi (USD)", min_value=100, value=10000, step=500)
+total_capital = st.sidebar.number_input("Total Modal Investasi (USD)", min_value=10, value=10000, step=500)
 mos_target = st.sidebar.slider("Target Margin of Safety (%)", min_value=5, max_value=40, value=25, step=5)
 
 filter_relation = st.sidebar.multiselect(
