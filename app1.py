@@ -30,7 +30,7 @@ def bulat_turun(x, tick):
 
 
 # Konfigurasi Halaman Web
-st.set_page_config(page_title="Asisten Trading MA14 & Non-LIFO Pro", page_icon="📈", layout="wide")
+
 st.title("📈 Asisten Trading Harian")
 st.markdown("**by Doyahudin**")
 st.caption("Dashboard pengambilan keputusan Beli (Akumulasi) & Jual (Non-LIFO) berbasis karakter saham, auto-refresh live, alarm suara, & fraksi 7 desimal.")
