@@ -9,7 +9,7 @@ st.set_page_config(
 
 # Definisi halaman-halaman dari file yang sudah ada di repo Anda
 page_portfolio = st.Page(
-    "app.py",
+    "mos.py",
     title="Portfolio & MoS Tracker",
     icon="📊",
     default=True
