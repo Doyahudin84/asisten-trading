@@ -5,7 +5,7 @@ import yfinance as yf
 from datetime import datetime
 
 # ==========================================
-# 1. KONFIGURASI HALAMAN & UNIVERSE PORTOFOLIO
+# 1. KONFIGURASI HALAMAN & DATA FUNDAMENTAL
 # ==========================================
 st.set_page_config(
     page_title="Portfolio & MoS Tracker 2026–2035",
@@ -13,208 +13,53 @@ st.set_page_config(
     layout="wide"
 )
 
-# Format tuple: (Ticker, Sektor, Status Hubungan, Target Alokasi %)
-PORTFOLIO_UNIVERSE = [
-    ("SPSK", "Fixed Income ETF", "Tidak Ada", 30.0),
-    ("NEU",  "Materials",        "Biasa Saja", 15.0),
-    ("TSM",  "Semiconductors",   "Biasa Saja", 15.0),
-    ("EOG",  "Energy",           "Tidak Ada", 12.0),
-    ("WMS",  "Industrials",      "Tidak Ada", 8.0),
-    ("WM",   "Industrials",      "Tidak Ada", 5.0),
-    ("ODFL", "Industrials",      "Tidak Ada", 5.0),
-    ("VRTX", "Healthcare",       "Tidak Ada", 5.0),
-    ("MPWR", "Semiconductors",   "Biasa Saja", 5.0),
+# Format: (Ticker, Perusahaan, Sektor, Hubungan, Alokasi %, Fair_Value_Annual_$, Fair_Value_TTM_$, Forward_PE, Debt_Equity, Skor_Kualitas)
+# Angka Fair Value & metrik fundamental dikalibrasi dari laporan keuangan resmi & screener Colab (Update tiap kuartal)
+PORTFOLIO_DATA = [
+    ("SPSK", "SP Funds Dow Jones Global Sukuk ETF", "Fixed Income ETF", "Tidak Ada",  30.0, np.nan, np.nan, np.nan, np.nan, "ETF"),
+    ("NEU",  "NewMarket Corporation",               "Materials",        "Biasa Saja", 15.0, 646.04, 788.78, 26.9,   0.55,   "80.0 (#1)"),
+    ("TSM",  "Taiwan Semiconductor Mfg. Co.",       "Semiconductors",   "Biasa Saja", 15.0, 180.67, 339.46, 14.6,   0.20,   "85.0 (#1)"),
+    ("EOG",  "EOG Resources, Inc.",                 "Energy",           "Tidak Ada",  12.0, 105.65, 170.39,  8.8,   0.28,   "80.0 (#1)"),
+    ("WMS",  "Advanced Drainage Systems, Inc.",     "Industrials",      "Tidak Ada",   8.0, 107.16, 107.16, 16.6,   0.93,   "58.2 (#5)"),
+    ("WM",   "Waste Management, Inc.",              "Industrials",      "Tidak Ada",   5.0, 129.40, 144.80, 27.3,   2.29,   "49.1 (#8)"),
+    ("ODFL", "Old Dominion Freight Line, Inc.",     "Industrials",      "Tidak Ada",   5.0,  94.40, 105.83, 26.1,   0.01,   "74.5 (#1)"),
+    ("VRTX", "Vertex Pharmaceuticals Inc.",         "Healthcare",       "Tidak Ada",   5.0, 308.40, 341.88, 27.4,   0.11,   "50.0 (#1)"),
+    ("MPWR", "Monolithic Power Systems, Inc.",      "Semiconductors",   "Biasa Saja",  5.0, 258.06, 401.28, 28.0,   0.01,   "75.0 (#2)"),
     # Watchlist Cadangan (Alokasi 0%)
-    ("ASX",  "Semiconductors",   "Tidak Ada", 0.0),
-    ("ADI",  "Semiconductors",   "Biasa Saja", 0.0),
-    ("FANG", "Energy",           "Tidak Ada", 0.0),
-    ("PWR",  "Industrials",      "Tidak Ada", 0.0),
-    ("WSO",  "Industrials",      "Tidak Ada", 0.0),
-    ("RSG",  "Industrials",      "Tidak Ada", 0.0),
-    ("JBHT", "Industrials",      "Tidak Ada", 0.0),
-    ("CMI",  "Industrials",      "Biasa Saja", 0.0),
-    ("GWW",  "Industrials",      "Biasa Saja", 0.0),
-    ("ITW",  "Industrials",      "Biasa Saja", 0.0),
-    ("FAST", "Industrials",      "Biasa Saja", 0.0),
-    ("SHW",  "Materials",        "Tidak Ada", 0.0),
+    ("ITW",  "Illinois Tool Works Inc.",            "Industrials",      "Biasa Saja",  0.0, 199.62, 213.00, 22.9,   2.86,   "63.6 (#3)"),
+    ("WSO",  "Watsco, Inc.",                        "Industrials",      "Tidak Ada",   0.0, 218.31, 218.31, 24.2,   0.17,   "50.9 (#7)"),
+    ("CMI",  "Cummins Inc.",                        "Industrials",      "Biasa Saja",  0.0, 299.82, 455.43, 12.7,   0.66,   "47.3 (#9)"),
+    ("JBHT", "J.B. Hunt Transport Services",        "Industrials",      "Tidak Ada",   0.0, 121.94, 134.71, 23.5,   0.41,   "29.1 (#11)"),
+    ("RSG",  "Republic Services, Inc.",             "Industrials",      "Tidak Ada",   0.0, 128.09, 137.18, 31.3,   1.15,   "52.7 (#6)"),
+    ("GWW",  "W.W. Grainger, Inc.",                 "Industrials",      "Biasa Saja",  0.0, 692.40, 864.69, 28.2,   0.77,   "60.0 (#4)"),
+    ("SHW",  "The Sherwin-Williams Company",        "Materials",        "Tidak Ada",   0.0, 169.31, 173.91, 27.4,   2.81,   "70.0 (#2)"),
+    ("FAST", "Fastenal Company",                    "Industrials",      "Biasa Saja",  0.0,  20.84,  23.37, 37.4,   0.11,   "74.5 (#1)"),
+    ("FANG", "Diamondback Energy, Inc.",            "Energy",           "Tidak Ada",   0.0,  65.57,  81.73,  8.5,   0.40,   "70.0 (#2)"),
+    ("ASX",  "ASE Technology Holding Co.",          "Semiconductors",   "Tidak Ada",   0.0,   9.50,  22.88, 13.3,   0.77,   "35.0 (#4)"),
+    ("ADI",  "Analog Devices, Inc.",                "Semiconductors",   "Biasa Saja",  0.0, 100.01, 224.62, 17.1,   0.26,   "55.0 (#3)"),
+    ("PWR",  "Quanta Services, Inc.",               "Industrials",      "Tidak Ada",   0.0, 123.06, 209.95, 28.7,   0.72,   "40.0 (#10)"),
 ]
 
-FAIR_PE_MAP = {
-    "Semiconductors": 22.0,
-    "Healthcare": 22.0,
-    "Industrials": 19.0,
-    "Materials": 16.0,
-    "Energy": 11.0,
-}
-
-REPORTING_CCY_OVERRIDE = {"TSM": "TWD", "ASX": "TWD"}
-TAX_RATE = 0.22
-
 # ==========================================
-# 2. FUNGSI PENGAMBILAN DATA (ANTI-BLOCK YAHOO)
+# 2. FUNGSI AMBIL HARGA LIVE (CEPAT & RINGAN)
 # ==========================================
-@st.cache_data(ttl=3600, show_spinner=False)
-def get_fx_rate(src, dst="USD"):
-    if src == dst:
-        return 1.0
+@st.cache_data(ttl=900, show_spinner=False)
+def get_live_prices(tickers):
+    prices = {}
     try:
-        hist = yf.Ticker(f"{src}{dst}=X").history(period="5d")["Close"].dropna()
-        return float(hist.iloc[-1])
+        df_px = yf.download(tickers, period="5d", progress=False)["Close"]
+        for t in tickers:
+            if isinstance(df_px, pd.DataFrame) and t in df_px.columns:
+                s = df_px[t].dropna()
+                prices[t] = float(s.iloc[-1]) if not s.empty else np.nan
+            elif isinstance(df_px, pd.Series) and not df_px.empty:
+                prices[t] = float(df_px.dropna().iloc[-1])
+            else:
+                prices[t] = np.nan
     except Exception:
-        return np.nan
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def fetch_all_data(mos_target_pct):
-    rows = []
-    # Unduh harga seluruh ticker sekaligus (1 request batch, jauh lebih cepat & aman dari blokir)
-    all_tickers = [t[0] for t in PORTFOLIO_UNIVERSE]
-    try:
-        hist_batch = yf.download(all_tickers, period="5d", progress=False)["Close"]
-    except Exception:
-        hist_batch = pd.DataFrame()
-
-    for ticker, sector, relation, alloc in PORTFOLIO_UNIVERSE:
-        # Ambil harga penutupan terbaru dari batch
-        price = np.nan
-        try:
-            if isinstance(hist_batch, pd.DataFrame) and ticker in hist_batch.columns:
-                s_price = hist_batch[ticker].dropna()
-                if not s_price.empty:
-                    price = float(s_price.iloc[-1])
-            elif isinstance(hist_batch, pd.Series) and not hist_batch.empty:
-                price = float(hist_batch.dropna().iloc[-1])
-        except Exception:
-            pass
-
-        tk = yf.Ticker(ticker)
-        try:
-            info = tk.get_info()
-        except Exception:
-            info = {}
-
-        if pd.isna(price):
-            price = info.get("currentPrice") or info.get("regularMarketPrice") or np.nan
-
-        if sector == "Fixed Income ETF":
-            rows.append({
-                "Ticker": ticker,
-                "Perusahaan": info.get("longName", "SP Funds Dow Jones Global Sukuk ETF"),
-                "Sektor": sector,
-                "Hubungan": relation,
-                "Alokasi (%)": alloc,
-                "Harga ($)": price,
-                "Fair Value ($)": np.nan,
-                "Buy Price ($)": np.nan,
-                "MOS Annual (%)": np.nan,
-                "MOS TTM (%)": np.nan,
-                "Status Valuasi": "INSTRUMEN ETF",
-                "Forward P/E": np.nan,
-                "Debt/Equity": np.nan,
-            })
-            continue
-
-        try:
-            inc = tk.income_stmt
-            bal = tk.balance_sheet
-        except Exception:
-            inc, bal = pd.DataFrame(), pd.DataFrame()
-
-        def get_row(df, names):
-            if df is None or df.empty:
-                return pd.Series(dtype=float)
-            idx = {str(i).lower(): i for i in df.index}
-            for n in names:
-                if n.lower() in idx:
-                    return pd.to_numeric(df.loc[idx[n.lower()]], errors="coerce").dropna().sort_index()
-            return pd.Series(dtype=float)
-
-        rep_ccy = info.get("financialCurrency") or REPORTING_CCY_OVERRIDE.get(ticker, "USD")
-        fx = get_fx_rate(rep_ccy, "USD")
-        if pd.isna(fx):
-            fx = 0.0303 if rep_ccy == "TWD" else 1.0
-
-        rev = get_row(inc, ["Total Revenue", "Operating Revenue"]) * fx
-        opinc = get_row(inc, ["Operating Income"]) * fx
-        ni = get_row(inc, ["Net Income", "Net Income Common Stockholders"]) * fx
-        interest = get_row(inc, ["Interest Expense", "Interest Expense Non Operating"]) * fx
-        debt = get_row(bal, ["Total Debt", "Long Term Debt And Capital Lease Obligation"]) * fx
-        equity = get_row(bal, ["Stockholders Equity", "Total Equity Gross Minority Interest"]) * fx
-        shares_stmt = get_row(inc, ["Diluted Average Shares", "Basic Average Shares"])
-
-        # Fallback mandiri jika info['marketCap'] terblokir Yahoo
-        mcap = info.get("marketCap", np.nan)
-        shares = info.get("sharesOutstanding", np.nan)
-        if pd.isna(shares) or shares <= 0:
-            shares = float(shares_stmt.iloc[-1]) if len(shares_stmt) else np.nan
-        if (pd.isna(mcap) or mcap <= 0) and pd.notna(price) and pd.notna(shares) and shares > 0:
-            mcap = price * shares
-
-        trailing_pe = info.get("trailingPE", np.nan)
-        if (pd.isna(trailing_pe) or trailing_pe <= 0) and pd.notna(mcap) and len(ni) and float(ni.iloc[-1]) > 0:
-            trailing_pe = mcap / float(ni.iloc[-1])
-
-        forward_pe = info.get("forwardPE", np.nan)
-        fair_pe = FAIR_PE_MAP.get(sector, 15.0)
-
-        # Hitung Laba Normalisasi (5Y Median OPM) & Laba TTM
-        fv_annual = fv_ttm = mos_annual = mos_ttm = np.nan
-        if len(rev) > 0 and len(opinc) > 0 and pd.notna(mcap) and mcap > 0 and pd.notna(price):
-            opm_series = (opinc / rev).replace([np.inf, -np.inf], np.nan).dropna()
-            norm_opm = float(opm_series.tail(5).median()) if len(opm_series) else np.nan
-            latest_rev = float(rev.iloc[-1])
-            latest_int = float(interest.iloc[-1]) if len(interest) else 0.0
-            latest_ni = float(ni.iloc[-1]) if len(ni) else np.nan
-
-            norm_earn = (latest_rev * norm_opm - latest_int) * (1 - TAX_RATE)
-            if pd.notna(latest_ni):
-                norm_earn = min(norm_earn, latest_ni)
-
-            if norm_earn > 0:
-                fv_annual = price * fair_pe * norm_earn / mcap
-                mos_annual = (1 - price / fv_annual) * 100
-
-        if pd.notna(trailing_pe) and trailing_pe > 0 and pd.notna(mcap) and mcap > 0 and pd.notna(price):
-            ttm_earn = mcap / trailing_pe
-            fv_ttm = price * fair_pe * ttm_earn / mcap
-            mos_ttm = (1 - price / fv_ttm) * 100
-
-        # Konservatif: Fair Value mengambil nilai terendah antara Annual & TTM
-        valid_fvs = [v for v in (fv_annual, fv_ttm) if pd.notna(v) and v > 0]
-        fair_value = min(valid_fvs) if len(valid_fvs) == 2 else (valid_fvs[0] if valid_fvs else np.nan)
-        buy_price = fair_value * (1 - mos_target_pct / 100.0) if pd.notna(fair_value) else np.nan
-        mos_used = (1 - price / fair_value) * 100 if pd.notna(fair_value) and pd.notna(price) else np.nan
-
-        if pd.isna(mos_used):
-            status = "TIDAK TERHITUNG"
-        elif mos_used >= mos_target_pct:
-            status = "🟢 LOLOS DISKON"
-        elif mos_used >= 0:
-            status = "🟡 MARGIN TIPIS"
-        elif pd.notna(mos_ttm) and mos_ttm >= 0:
-            status = "🔵 WAJAR (TTM)"
-        else:
-            status = "🔴 DI ATAS WAJAR"
-
-        de_ratio = (float(debt.iloc[-1]) / float(equity.iloc[-1])) if (len(debt) and len(equity) and float(equity.iloc[-1]) != 0) else np.nan
-
-        rows.append({
-            "Ticker": ticker,
-            "Perusahaan": info.get("longName", ticker),
-            "Sektor": sector,
-            "Hubungan": relation,
-            "Alokasi (%)": alloc,
-            "Harga ($)": price,
-            "Fair Value ($)": fair_value,
-            "Buy Price ($)": buy_price,
-            "MOS Annual (%)": mos_annual,
-            "MOS TTM (%)": mos_ttm,
-            "Status Valuasi": status,
-            "Forward P/E": forward_pe,
-            "Debt/Equity": de_ratio,
-        })
-
-    return pd.DataFrame(rows)
-
+        for t in tickers:
+            prices[t] = np.nan
+    return prices
 
 # ==========================================
 # 3. SIDEBAR & KONTROL INTERAKTIF
@@ -222,6 +67,7 @@ def fetch_all_data(mos_target_pct):
 st.sidebar.header("⚙️ Pengaturan Screener & Modal")
 total_capital = st.sidebar.number_input("Total Modal Investasi (USD)", min_value=100, value=10000, step=500)
 mos_target = st.sidebar.slider("Target Margin of Safety (%)", min_value=5, max_value=40, value=25, step=5)
+
 filter_relation = st.sidebar.multiselect(
     "Filter Keterkaitan Operasional",
     options=["Tidak Ada", "Biasa Saja"],
@@ -229,58 +75,109 @@ filter_relation = st.sidebar.multiselect(
 )
 only_allocated = st.sidebar.checkbox("Hanya tampilkan aset dengan Alokasi > 0%", value=False)
 
+st.sidebar.markdown("---")
+st.sidebar.subheader("💼 Posisi Anda Saat Ini (Opsional)")
+owned_wm = st.sidebar.number_input("Jumlah Lembar WM Dimiliki", min_value=0.0, value=0.0, step=1.0)
+owned_spsk = st.sidebar.number_input("Jumlah Lembar SPSK Dimiliki", min_value=0.0, value=0.0, step=1.0)
+
 if st.sidebar.button("🔄 Refresh Harga Live Sekarang"):
     st.cache_data.clear()
 
 # ==========================================
-# 4. TAMPILAN UTAMA DASHBOARD
+# 4. KALKULASI LIVE MOS & REBALANCING
 # ==========================================
 st.title("📊 Live Portfolio & Margin of Safety Tracker")
-st.caption(f"Pembaruan terakhir: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Harga pasar otomatis mengikuti sesi bursa AS (Yahoo Finance).")
+st.caption(f"Pembaruan harga: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Harga pasar live dari Yahoo Finance; Fair Value dikalibrasi dari laporan keuangan Q3/Q4 2026.")
 
-with st.spinner("Mengambil harga terbaru dan laporan keuangan dari Yahoo Finance..."):
-    df = fetch_all_data(mos_target)
+tickers_list = [row[0] for row in PORTFOLIO_DATA]
+live_prices = get_live_prices(tickers_list)
 
-# Filter data sesuai sidebar
+records = []
+for row in PORTFOLIO_DATA:
+    ticker, company, sector, relation, alloc, fv_ann, fv_ttm, fpe, de, q_score = row
+    price = live_prices.get(ticker, np.nan)
+
+    if sector == "Fixed Income ETF":
+        fv_used = buy_price = mos_ann = mos_ttm = np.nan
+        status = "INSTRUMEN ETF"
+    else:
+        fv_used = min(fv_ann, fv_ttm)
+        buy_price = fv_used * (1 - mos_target / 100.0)
+        mos_ann = (1 - price / fv_ann) * 100 if pd.notna(price) and fv_ann > 0 else np.nan
+        mos_ttm = (1 - price / fv_ttm) * 100 if pd.notna(price) and fv_ttm > 0 else np.nan
+
+        if pd.isna(mos_ann):
+            status = "HARGA GAGAL DIMUAT"
+        elif mos_ann >= mos_target:
+            status = "🟢 LOLOS DISKON"
+        elif mos_ann >= 0:
+            status = "🟡 MARGIN TIPIS"
+        elif pd.notna(mos_ttm) and mos_ttm >= 0:
+            status = "🔵 WAJAR (TTM)"
+        else:
+            status = "🔴 DI ATAS WAJAR"
+
+    target_usd = total_capital * (alloc / 100.0)
+    est_shares = (target_usd / price) if (target_usd > 0 and pd.notna(price) and price > 0) else 0.0
+
+    # Hitung selisih untuk posisi WM & SPSK yang sudah dimiliki
+    owned_shares = owned_wm if ticker == "WM" else (owned_spsk if ticker == "SPSK" else 0.0)
+    owned_usd = owned_shares * price if pd.notna(price) else 0.0
+    delta_usd = target_usd - owned_usd
+
+    records.append({
+        "Ticker": ticker,
+        "Perusahaan": company,
+        "Sektor": sector,
+        "Hubungan": relation,
+        "Skor Kualitas": q_score,
+        "Alokasi (%)": alloc,
+        "Harga Live ($)": price,
+        "Fair Value ($)": fv_used,
+        "Buy Price ($)": buy_price,
+        "MOS Annual (%)": mos_ann,
+        "MOS TTM (%)": mos_ttm,
+        "Status Valuasi": status,
+        "Target Dana ($)": target_usd,
+        "Nilai Dimiliki ($)": owned_usd,
+        "Selisih Beli/Jual ($)": delta_usd,
+        "Est. Total Lembar": est_shares,
+    })
+
+df = pd.DataFrame(records)
 df_view = df[df["Hubungan"].isin(filter_relation)].copy()
 if only_allocated:
     df_view = df_view[df_view["Alokasi (%)"] > 0]
 
-# Hitung Simulasi Modal & Lembar Saham
-df_view["Target Dana ($)"] = total_capital * (df_view["Alokasi (%)"] / 100.0)
-df_view["Estimasi Lembar"] = np.where(
-    (df_view["Target Dana ($)"] > 0) & (df_view["Harga ($)"] > 0),
-    df_view["Target Dana ($)"] / df_view["Harga ($)"],
-    0.0
-)
-
 # Ringkasan Metrik Atas
 col1, col2, col3, col4 = st.columns(4)
-col1.metric("Total Modal Simulasi", f"${total_capital:,.2f}")
-col2.metric("Aset Layak Beli (TTM/Diskon)", f"{df_view['Status Valuasi'].str.contains('LOLOS|WAJAR \\(TTM\\)|MARGIN TIPIS').sum()} Emiten")
-col3.metric("Porsi Kas/Sukuk (SPSK)", f"${total_capital * 0.30:,.2f} (30%)")
+col1.metric("Total Modal Target", f"${total_capital:,.2f}")
+col2.metric("Aset Zona Wajar / Diskon", f"{df_view['Status Valuasi'].str.contains('LOLOS|WAJAR \\(TTM\\)|MARGIN TIPIS').sum()} Emiten")
+col3.metric("Nilai Aset Dimiliki (WM+SPSK)", f"${df['Nilai Dimiliki ($)'].sum():,.2f}")
 col4.metric("Target MoS Beli", f"{mos_target}%")
 
-st.subheader("1. Tabel Pemantauan Harga, Fair Value & Simulasi Alokasi")
+st.subheader("1. Tabel Pemantauan Harga Live, Fair Value & Simulasi Alokasi")
 st.dataframe(
     df_view.style.format({
         "Alokasi (%)": "{:.1f}%",
-        "Harga ($)": "${:,.2f}",
+        "Harga Live ($)": "${:,.2f}",
         "Fair Value ($)": "${:,.2f}",
         "Buy Price ($)": "${:,.2f}",
         "MOS Annual (%)": "{:+.1f}%",
         "MOS TTM (%)": "{:+.1f}%",
-        "Forward P/E": "{:.1f}x",
-        "Debt/Equity": "{:.2f}x",
         "Target Dana ($)": "${:,.2f}",
-        "Estimasi Lembar": "{:.2f}",
+        "Nilai Dimiliki ($)": "${:,.2f}",
+        "Selisih Beli/Jual ($)": "{:+,.2f}",
+        "Est. Total Lembar": "{:.2f}",
     }, na_rep="-"),
     use_container_width=True,
-height=650
+    height=680
 )
+
 st.info(
-"💡 Cara Membaca Status:\n"
-"- 🟢 LOLOS DISKON: Harga saat ini sudah di bawah Buy Price (memberikan diskon ≥ target MoS).\n"
-"- 🔵 WAJAR (TTM): Harga sedikit di atas valuasi historis 5 tahun, tetapi sudah wajar/murah berdasarkan laba 12 bulan terakhir (seperti NEU, EOG, TSM).\n"
-"- 🔴 DI ATAS WAJAR: Tunggu koreksi harga sebelum menambah posisi baru."
+    "💡 **Panduan Penggunaan:**\n"
+    "- **🟢 LOLOS DISKON:** Harga pasar sudah turun di bawah `Buy Price` (diskon ≥ target MoS).\n"
+    "- **🔵 WAJAR (TTM):** Harga berada di bawah atau tepat pada nilai wajar laba 12 bulan terakhir (`NEU`, `EOG`, `TSM`, `CMI`).\n"
+    "- **🔴 DI ATAS WAJAR:** Harga masih premium; tahan pembelian baru.\n"
+    "- **Update Kuartalan:** Cukup perbarui angka `Fair_Value_Annual_$` dan `Fair_Value_TTM_$` pada `PORTFOLIO_DATA` setiap 3 bulan sekali saat laporan keuangan baru rilis."
 )
