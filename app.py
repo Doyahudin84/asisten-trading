@@ -76,9 +76,19 @@ filter_relation = st.sidebar.multiselect(
 only_allocated = st.sidebar.checkbox("Hanya tampilkan aset dengan Alokasi > 0%", value=False)
 
 st.sidebar.markdown("---")
-st.sidebar.subheader("💼 Posisi Anda Saat Ini (Opsional)")
-owned_wm = st.sidebar.number_input("Jumlah Lembar WM Dimiliki", min_value=0.0, value=0.0, step=1.0)
-owned_spsk = st.sidebar.number_input("Jumlah Lembar SPSK Dimiliki", min_value=0.0, value=0.0, step=1.0)
+st.sidebar.subheader("💼 Posisi Anda Saat Ini (Lembar Fraksional)")
+HOLDING_TICKERS = ["WM", "SPSK", "TSM", "NEU", "EOG"]
+owned_shares_dict = {}
+for t_hold in HOLDING_TICKERS:
+    owned_shares_dict[t_hold] = st.sidebar.number_input(
+        f"Lembar {t_hold}",
+        min_value=0.0,
+        value=0.0,
+        step=0.000000001,
+        format="%.9f",
+        key=f"hold_{t_hold}"
+    )
+
 
 if st.sidebar.button("🔄 Refresh Harga Live Sekarang"):
     st.cache_data.clear()
@@ -120,8 +130,8 @@ for row in PORTFOLIO_DATA:
     target_usd = total_capital * (alloc / 100.0)
     est_shares = (target_usd / price) if (target_usd > 0 and pd.notna(price) and price > 0) else 0.0
 
-    # Hitung selisih untuk posisi WM & SPSK yang sudah dimiliki
-    owned_shares = owned_wm if ticker == "WM" else (owned_spsk if ticker == "SPSK" else 0.0)
+    # Otomatis membaca kepemilikan dari dictionary sidebar
+    owned_shares = owned_shares_dict.get(ticker, 0.0)
     owned_usd = owned_shares * price if pd.notna(price) else 0.0
     delta_usd = target_usd - owned_usd
 
@@ -153,7 +163,7 @@ if only_allocated:
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Total Modal Target", f"${total_capital:,.2f}")
 col2.metric("Aset Zona Wajar / Diskon", f"{df_view['Status Valuasi'].str.contains('LOLOS|WAJAR \\(TTM\\)|MARGIN TIPIS').sum()} Emiten")
-col3.metric("Nilai Aset Dimiliki (WM+SPSK)", f"${df['Nilai Dimiliki ($)'].sum():,.2f}")
+col3.metric("Total Nilai Aset Dimiliki", f"${df['Nilai Dimiliki ($)'].sum():,.2f}")
 col4.metric("Target MoS Beli", f"{mos_target}%")
 
 st.subheader("1. Tabel Pemantauan Harga Live, Fair Value & Simulasi Alokasi")
@@ -172,12 +182,4 @@ st.dataframe(
     }, na_rep="-"),
     use_container_width=True,
     height=680
-)
-
-st.info(
-    "💡 **Panduan Penggunaan:**\n"
-    "- **🟢 LOLOS DISKON:** Harga pasar sudah turun di bawah `Buy Price` (diskon ≥ target MoS).\n"
-    "- **🔵 WAJAR (TTM):** Harga berada di bawah atau tepat pada nilai wajar laba 12 bulan terakhir (`NEU`, `EOG`, `TSM`, `CMI`).\n"
-    "- **🔴 DI ATAS WAJAR:** Harga masih premium; tahan pembelian baru.\n"
-    "- **Update Kuartalan:** Cukup perbarui angka `Fair_Value_Annual_$` dan `Fair_Value_TTM_$` pada `PORTFOLIO_DATA` setiap 3 bulan sekali saat laporan keuangan baru rilis."
 )
