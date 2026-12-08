@@ -51,7 +51,7 @@ REPORTING_CCY_OVERRIDE = {"TSM": "TWD", "ASX": "TWD"}
 TAX_RATE = 0.22
 
 # ==========================================
-# 2. FUNGSI PENGAMBILAN DATA (CACHED 1 JAM)
+# 2. FUNGSI PENGAMBILAN DATA (ANTI-BLOCK YAHOO)
 # ==========================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_fx_rate(src, dst="USD"):
@@ -61,20 +61,39 @@ def get_fx_rate(src, dst="USD"):
         hist = yf.Ticker(f"{src}{dst}=X").history(period="5d")["Close"].dropna()
         return float(hist.iloc[-1])
     except Exception:
-        return 1.0
+        return np.nan
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_all_data(mos_target_pct):
     rows = []
+    # Unduh harga seluruh ticker sekaligus (1 request batch, jauh lebih cepat & aman dari blokir)
+    all_tickers = [t[0] for t in PORTFOLIO_UNIVERSE]
+    try:
+        hist_batch = yf.download(all_tickers, period="5d", progress=False)["Close"]
+    except Exception:
+        hist_batch = pd.DataFrame()
+
     for ticker, sector, relation, alloc in PORTFOLIO_UNIVERSE:
+        # Ambil harga penutupan terbaru dari batch
+        price = np.nan
+        try:
+            if isinstance(hist_batch, pd.DataFrame) and ticker in hist_batch.columns:
+                s_price = hist_batch[ticker].dropna()
+                if not s_price.empty:
+                    price = float(s_price.iloc[-1])
+            elif isinstance(hist_batch, pd.Series) and not hist_batch.empty:
+                price = float(hist_batch.dropna().iloc[-1])
+        except Exception:
+            pass
+
         tk = yf.Ticker(ticker)
         try:
             info = tk.get_info()
-            hist = tk.history(period="5d")["Close"].dropna()
-            price = float(hist.iloc[-1]) if not hist.empty else info.get("currentPrice", np.nan)
         except Exception:
             info = {}
-            price = np.nan
+
+        if pd.isna(price):
+            price = info.get("currentPrice") or info.get("regularMarketPrice") or np.nan
 
         if sector == "Fixed Income ETF":
             rows.append({
@@ -111,6 +130,8 @@ def fetch_all_data(mos_target_pct):
 
         rep_ccy = info.get("financialCurrency") or REPORTING_CCY_OVERRIDE.get(ticker, "USD")
         fx = get_fx_rate(rep_ccy, "USD")
+        if pd.isna(fx):
+            fx = 0.0303 if rep_ccy == "TWD" else 1.0
 
         rev = get_row(inc, ["Total Revenue", "Operating Revenue"]) * fx
         opinc = get_row(inc, ["Operating Income"]) * fx
@@ -118,9 +139,20 @@ def fetch_all_data(mos_target_pct):
         interest = get_row(inc, ["Interest Expense", "Interest Expense Non Operating"]) * fx
         debt = get_row(bal, ["Total Debt", "Long Term Debt And Capital Lease Obligation"]) * fx
         equity = get_row(bal, ["Stockholders Equity", "Total Equity Gross Minority Interest"]) * fx
+        shares_stmt = get_row(inc, ["Diluted Average Shares", "Basic Average Shares"])
 
+        # Fallback mandiri jika info['marketCap'] terblokir Yahoo
         mcap = info.get("marketCap", np.nan)
+        shares = info.get("sharesOutstanding", np.nan)
+        if pd.isna(shares) or shares <= 0:
+            shares = float(shares_stmt.iloc[-1]) if len(shares_stmt) else np.nan
+        if (pd.isna(mcap) or mcap <= 0) and pd.notna(price) and pd.notna(shares) and shares > 0:
+            mcap = price * shares
+
         trailing_pe = info.get("trailingPE", np.nan)
+        if (pd.isna(trailing_pe) or trailing_pe <= 0) and pd.notna(mcap) and len(ni) and float(ni.iloc[-1]) > 0:
+            trailing_pe = mcap / float(ni.iloc[-1])
+
         forward_pe = info.get("forwardPE", np.nan)
         fair_pe = FAIR_PE_MAP.get(sector, 15.0)
 
@@ -182,6 +214,7 @@ def fetch_all_data(mos_target_pct):
         })
 
     return pd.DataFrame(rows)
+
 
 # ==========================================
 # 3. SIDEBAR & KONTROL INTERAKTIF
