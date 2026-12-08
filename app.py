@@ -7,11 +7,7 @@ from datetime import datetime
 # ==========================================
 # 1. KONFIGURASI HALAMAN & DATA FUNDAMENTAL
 # ==========================================
-st.set_page_config(
-    page_title="Portfolio & MoS Tracker 2026–2035",
-    page_icon="📊",
-    layout="wide"
-)
+
 
 # Format: (Ticker, Perusahaan, Sektor, Hubungan, Alokasi %, Fair_Value_Annual_$, Fair_Value_TTM_$, Forward_PE, Debt_Equity, Skor_Kualitas)
 # Angka Fair Value & metrik fundamental dikalibrasi dari laporan keuangan resmi & screener Colab (Update tiap kuartal)
